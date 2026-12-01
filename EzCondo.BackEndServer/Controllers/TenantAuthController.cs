@@ -31,8 +31,7 @@ namespace EzCondo.BackEndServer.Controllers
 			}
 
 			logger.LogWarning(
-				"Tenant login bị từ chối. TenantSlug: {TenantSlug}, Failure: {Failure}",
-				request.TenantSlug,
+				"Tenant login bị từ chối. Failure: {Failure}",
 				result.Failure);
 
 			return Unauthorized(

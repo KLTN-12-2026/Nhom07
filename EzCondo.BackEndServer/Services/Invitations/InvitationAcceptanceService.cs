@@ -2,6 +2,7 @@
 using EzCondo.BackEndServer.Data;
 using EzCondo.BackEndServer.Data.Entities.SchemaIdentity;
 using EzCondo.BackEndServer.Data.Entities.SchemaSecurity;
+using EzCondo.BackEndServer.Data.Entities.SchemaTenant;
 using EzCondo.BackEndServer.Data.Enums;
 using EzCondo.BackEndServer.Infrastructure.Invitations;
 using Microsoft.AspNetCore.Identity;
@@ -222,6 +223,58 @@ namespace EzCondo.BackEndServer.Services.Invitations
 				}
 			}
 
+			Apartment? residentApartment = null;
+			Contract? residentContract = null;
+
+			if(role.Code == DbInitializer.ResidentRoleCode)
+			{
+				if(!invitation.ApartmentId.HasValue ||
+					!invitation.ContractId.HasValue)
+				{
+					return AcceptInvitationResult.Failed(
+						AcceptInvitationFailure.ResidentContractUnavailable);
+				}
+
+				residentApartment = await dbcontext.Apartments
+					.FromSqlInterpolated(
+						$"""
+							SELECT *
+							FROM tenant.apartments
+							WHERE id = {invitation.ApartmentId.Value}
+								AND tenant_id = {invitation.TenantId}
+								AND is_deleted = false
+							FOR UPDATE
+						""")
+					.SingleOrDefaultAsync(cancellationToken);
+
+				residentContract = await dbcontext.Contracts
+					.FromSqlInterpolated(
+						$"""
+							SELECT *
+							FROM tenant.contracts
+							WHERE id = {invitation.ContractId.Value}
+								AND tenant_id = {invitation.TenantId}
+								AND apartment_id = {invitation.ApartmentId.Value}
+								AND is_deleted = false
+							FOR UPDATE
+						""")
+					.SingleOrDefaultAsync(cancellationToken);
+
+
+				if(residentApartment is null ||
+					residentContract is null ||
+					residentContract.StartsAt > now ||
+					residentContract.EndsAt <= now ||
+					residentApartment.OccupancyStatus != ApartmentOccupancyStatusEnum.Occupied ||
+					residentApartment.ApartmentRenter.HasValue ||
+					residentContract.ResidentId.HasValue)
+				{
+					return AcceptInvitationResult.Failed(
+						AcceptInvitationFailure.ResidentContractUnavailable);
+				}
+						
+			}
+
 			var addPasswordResult =
 				await userManager.AddPasswordAsync(
 					targetUser,
@@ -234,9 +287,21 @@ namespace EzCondo.BackEndServer.Services.Invitations
 						x => x.Description));
 			}
 
+			if(role.Code == DbInitializer.ResidentRoleCode)
+			{
+				residentContract!.ResidentId = targetUser.Id;
+				residentApartment!.ApartmentRenter = targetUser.Id;
+			}
+
 			targetUser.Status = UserStatusEnum.Active;
 			targetUser.EmailConfirmed = true;
 			targetUser.UpdatedAt = now;
+			targetUser.FirstPasswordSetAt ??= now;
+
+			if (role.Code == DbInitializer.StaffRoleCode)
+			{
+				targetUser.StaffStatus = StaffStatusEnum.Working;
+			}
 
 			var updateUserResult = await userManager.UpdateAsync(targetUser);
 

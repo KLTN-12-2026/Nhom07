@@ -90,24 +90,45 @@ namespace EzCondo.BackEndServer.Services.Authentication
 		}
 
 		public async Task<TenantLoginResult> LoginTenantAsync(
-			TenantLoginRequest request,
-			CancellationToken cancellationToken = default)
+	TenantLoginRequest request,
+	CancellationToken cancellationToken = default)
 		{
 			ArgumentNullException.ThrowIfNull(request);
 
-			var tenantSlug = request.TenantSlug.Trim();
 			var email = request.Email.Trim();
 			var now = timeProvider.GetUtcNow();
+
+			var user = await userManager.FindByEmailAsync(email);
+
+			if (user is null)
+			{
+				return TenantLoginResult.Failed(
+					LoginFailure.InvalidCredentials);
+			}
+
+			if (user.TenantId is not Guid tenantId)
+			{
+				// Tài khoản Platform không được đăng nhập qua Tenant endpoint.
+				return TenantLoginResult.Failed(
+					LoginFailure.AccountUnavailable);
+			}
+
+			if (!CanSignIn(user))
+			{
+				return TenantLoginResult.Failed(
+					LoginFailure.AccountUnavailable);
+			}
 
 			var tenant = await dbcontext.Tenants
 				.AsNoTracking()
 				.SingleOrDefaultAsync(
-					x => x.Slug == tenantSlug,
+					x => x.Id == tenantId,
 					cancellationToken);
 
-			if(tenant is null)
+			if (tenant is null)
 			{
-				return TenantLoginResult.Failed(LoginFailure.TenantUnavailable);
+				return TenantLoginResult.Failed(
+					LoginFailure.TenantUnavailable);
 			}
 
 			var tenantIsAvailable =
@@ -120,34 +141,8 @@ namespace EzCondo.BackEndServer.Services.Authentication
 
 			if (!tenantIsAvailable)
 			{
-				return TenantLoginResult.Failed(LoginFailure.TenantUnavailable);
-			}
-
-			var user = await userManager.FindByEmailAsync(email);
-
-			if(user is null)
-			{
-				return TenantLoginResult.Failed(LoginFailure.InvalidCredentials);
-			}
-
-			if(user.TenantId != tenant.Id || !CanSignIn(user))
-			{
-				return TenantLoginResult.Failed(LoginFailure.AccountUnavailable);
-			}
-
-			var passwordResult = await signInManager.CheckPasswordSignInAsync(
-				user,
-				request.Password,
-				lockoutOnFailure: true);
-
-			if (passwordResult.IsLockedOut)
-			{
-				return TenantLoginResult.Failed(LoginFailure.LockedOut);
-			}
-
-			if (!passwordResult.Succeeded)
-			{
-				return TenantLoginResult.Failed(LoginFailure.InvalidCredentials);
+				return TenantLoginResult.Failed(
+					LoginFailure.TenantUnavailable);
 			}
 
 			var roleCodes = await dbcontext.UserRoles
@@ -165,9 +160,28 @@ namespace EzCondo.BackEndServer.Services.Authentication
 				.OrderBy(x => x)
 				.ToListAsync(cancellationToken);
 
-			if(roleCodes.Count == 0)
+			if (roleCodes.Count == 0)
 			{
-				return TenantLoginResult.Failed(LoginFailure.NoActiveRole);
+				return TenantLoginResult.Failed(
+					LoginFailure.NoActiveRole);
+			}
+
+			var passwordResult =
+				await signInManager.CheckPasswordSignInAsync(
+					user,
+					request.Password,
+					lockoutOnFailure: true);
+
+			if (passwordResult.IsLockedOut)
+			{
+				return TenantLoginResult.Failed(
+					LoginFailure.LockedOut);
+			}
+
+			if (!passwordResult.Succeeded)
+			{
+				return TenantLoginResult.Failed(
+					LoginFailure.InvalidCredentials);
 			}
 
 			var accessToken = jwtTokenService.CreateAccessToken(
