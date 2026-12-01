@@ -49,5 +49,17 @@ namespace EzCondo.BackEndServer.Data.Entities.SchemaPlatform
 		public ICollection<InvoicePaymentAllocation> InvoicePaymentAllocations { get; set; } = new List<InvoicePaymentAllocation>();
 		public ICollection<PayrollDisbursement> PayrollDisbursements { get; set; } = new List<PayrollDisbursement>();
 		public ICollection<PayrollDisbursementItem> PayrollDisbursementItems { get; set; } = new List<PayrollDisbursementItem>();
+		public ICollection<ApartmentVehicleRegistration>
+			VehicleRegistrations
+				{ get; set; }
+			= new List<ApartmentVehicleRegistration>();
+		public ICollection<ApartmentUtilityReading>
+			UtilityReadings
+				{ get; set; }
+			= new List<ApartmentUtilityReading>();
+		public ICollection<InvoiceEditHistory> InvoiceEditHistories { get; set; }
+			= new List<InvoiceEditHistory>();
+		public ICollection<ApartmentEditHistory> ApartmentEditHistories { get; set; }
+			= new List<ApartmentEditHistory>();
 	}
 }

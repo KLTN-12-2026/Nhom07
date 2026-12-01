@@ -12,6 +12,7 @@
 		TargetUserUnavailable,
 		RoleUnavailable,
 		ActiveRoleAlreadyExists,
-		PasswordRejected
+		PasswordRejected,
+		ResidentContractUnavailable
 	}
 }

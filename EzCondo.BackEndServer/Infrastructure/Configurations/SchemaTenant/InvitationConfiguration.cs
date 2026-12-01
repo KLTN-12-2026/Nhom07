@@ -69,6 +69,34 @@ namespace EzCondo.BackEndServer.Infrastructure.Configurations.SchemaTenant
 				.HasForeignKey(x => x.TargetUserId)
 				.OnDelete(DeleteBehavior.NoAction);
 
+			b.HasOne(x => x.Contract)
+				.WithMany()
+				.HasForeignKey(x => new
+				{
+					x.TenantId,
+					x.ContractId
+				})
+				.HasPrincipalKey(x => new
+				{
+					x.TenantId,
+					x.Id
+				})
+				.OnDelete(DeleteBehavior.NoAction);
+
+			b.HasOne(x => x.Apartment)
+				.WithMany()
+				.HasForeignKey(x => new
+				{
+					x.TenantId,
+					x.ApartmentId
+				})
+				.HasPrincipalKey(x => new
+				{
+					x.TenantId,
+					x.Id
+				})
+				.OnDelete(DeleteBehavior.NoAction);
+
 			b.HasIndex(x => x.TokenHash)
 				.IsUnique();
 
@@ -77,12 +105,26 @@ namespace EzCondo.BackEndServer.Infrastructure.Configurations.SchemaTenant
 			b.HasIndex(x => new
 			{
 				x.TenantId,
-				x.RoleId
+				x.ContractId
 			})
-			.HasDatabaseName("ux_invitations_active_tenant_role")
+			.HasDatabaseName("ux_invitations_active_tenant_contract")
 			.IsUnique()
 			.HasFilter(
-				"status IN ('pending_delivery', 'sent') " +
+				"contract_id IS NOT NULL " +
+				"AND status IN ('pending_delivery', 'sent') " +
+				"AND is_deleted = false");
+
+			b.HasIndex(x => new
+			{
+				x.TenantId,
+				x.RoleId,
+				x.Email
+			})
+			.HasDatabaseName("ux_invitations_active_tenant_role_email")
+			.IsUnique()
+			.HasFilter(
+				"contract_id IS NULL " +
+				"AND status IN ('pending_delivery', 'sent') " +
 				"AND is_deleted = false");
 
 			b.HasIndex(x => new { x.Status, x.ExpiresAt })

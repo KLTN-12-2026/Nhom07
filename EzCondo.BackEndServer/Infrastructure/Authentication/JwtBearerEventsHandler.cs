@@ -59,6 +59,16 @@ namespace EzCondo.BackEndServer.Infrastructure.Authentication
 					context.Fail("Platform token không khớp tài khoản.");
 					return;
 				}
+
+				if (!await HasActiveRoleAsync(//
+					userId,
+					RoleScopeEnum.Platform,
+					null,
+					context.HttpContext.RequestAborted))
+				{
+					context.Fail("Tài khoản không còn role Platform hoạt động.");
+					return;
+				}
 				return;
 			}
 
@@ -104,7 +114,37 @@ namespace EzCondo.BackEndServer.Infrastructure.Authentication
 			if (!tenantIsAvailable)
 			{
 				context.Fail("Tenant không còn hoạt động.");
+				return;
 			}
+
+			if (!await HasActiveRoleAsync(
+				userId,
+				RoleScopeEnum.Tenant,
+				tokenTenantId,
+				context.HttpContext.RequestAborted))
+			{
+				context.Fail("Tài khoản không còn role Tenant hoạt động.");
+				return;
+			}
+		}
+
+		private Task<bool> HasActiveRoleAsync(
+			Guid userId,
+			RoleScopeEnum scope,
+			Guid? tenantId,
+			CancellationToken cancellationToken)
+		{
+			return dbcontext.UserRoles
+				.AsNoTracking()
+				.AnyAsync(x =>
+					x.UserId == userId &&
+					x.Scope == scope &&
+					x.TenantId == tenantId &&
+					x.RevokedAt == null &&
+					!x.Role.IsDeleted &&
+					x.Role.Scope == scope &&
+					x.Role.TenantId == tenantId,
+					cancellationToken);
 		}
 	}
 }
