@@ -11,10 +11,11 @@ namespace EzCondo.BackEndServer.Contracts.SubscriptionPlans
 		public string? Description { get; set; }
 		public int BillingCycleMonths { get; set; }
 		[Range(
-			typeof(decimal),
-			"0",
-			"9999999999999999.99",
-			ErrorMessage = "Giá gói phải nằm trong phạm vi hợp lệ")]
+    typeof(decimal),
+    "0",
+    "9999999999999999.99",
+    ParseLimitsInInvariantCulture = true,
+    ErrorMessage = "Giá gói phải nằm trong phạm vi hợp lệ")]
 		public decimal Price { get; set; }
 		public JsonElement? FeatureLimits { get; set; }
 		public bool IsAvailable { get; set; } = true;

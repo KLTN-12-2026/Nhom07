@@ -1,16 +1,17 @@
-﻿using System.ComponentModel.DataAnnotations;
+﻿
+using System.ComponentModel.DataAnnotations;
 
 namespace EzCondo.BackEndServer.Contracts.Authentication.Tenant
 {
-	public sealed record TenantLoginRequest
-	(
-		[Required]
-		string TenantSlug,
+    public sealed record TenantLoginRequest
+    (
+        [property: Required]
+        string TenantSlug,
 
-		[Required, EmailAddress]
-		string Email,
+        [property: Required, EmailAddress]
+        string Email,
 
-		[Required]
-		string Password
-	);
+        [property: Required]
+        string Password
+    );
 }
