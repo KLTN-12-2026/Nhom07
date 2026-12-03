@@ -17,8 +17,14 @@ public static class NotificationTypes
 	public const string SubscriptionExpired =
 		"subscription.expired";
 
+	public const string ManagementReportApproved =
+		"management_report.approved";
+
 	public const string PayrollSubmittedForApproval =
 		"payroll.submitted_for_approval";
+
+	public const string PayrollApproved =
+		"payroll.approved";
 
 	public const string PayrollDraftPublished =
 		"payroll.draft_published";

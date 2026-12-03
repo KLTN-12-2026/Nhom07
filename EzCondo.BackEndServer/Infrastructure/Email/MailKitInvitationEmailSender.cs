@@ -28,6 +28,17 @@ namespace EzCondo.BackEndServer.Infrastructure.Email
 
 			var requiresMobileApp = RequiresMobileApp(email.RecipientType);
 
+			if (!string.IsNullOrWhiteSpace(
+				email.TemporaryPassword))
+			{
+				await SendCredentialsAsync(
+					email,
+					roleDisplayName,
+					cancellationToken);
+
+				return;
+			}
+
 			var acceptUrl = BuildAcceptUrl(email.RawToken);
 
 			var tokenExpiresAtVietNam = 
@@ -203,6 +214,87 @@ namespace EzCondo.BackEndServer.Infrastructure.Email
 			return recipientType is
 				InvitationRecipientType.Staff or
 				InvitationRecipientType.Resident;
+		}
+
+		private async Task SendCredentialsAsync(
+			InvitationEmailMessage email,
+			string roleDisplayName,
+			CancellationToken cancellationToken)
+		{
+			var message = new MimeMessage();
+
+			message.From.Add(
+				new MailboxAddress(
+					_smtpOptions.FromName,
+					_smtpOptions.FromAddress));
+
+			message.To.Add(
+				new MailboxAddress(
+					email.RecipientName,
+					email.RecipientEmail));
+
+			message.Subject =
+				$"Thông tin đăng nhập {roleDisplayName} - {email.TenantName}";
+
+			var bodyBuilder = new BodyBuilder
+			{
+				TextBody = string.Join(
+					Environment.NewLine,
+					$"Xin chào {email.RecipientName},",
+					string.Empty,
+					$"Bạn đã được tạo tài khoản {roleDisplayName} " +
+					$"của chung cư {email.TenantName}.",
+					string.Empty,
+					$"Email đăng nhập: {email.RecipientEmail}",
+					$"Mật khẩu tạm: {email.TemporaryPassword}",
+					string.Empty,
+					"Vui lòng đăng nhập và đổi mật khẩu ngay " +
+					"sau lần truy cập đầu tiên.")
+			};
+
+			message.Body = bodyBuilder.ToMessageBody();
+
+			await SendMessageAsync(
+				message,
+				cancellationToken);
+		}
+
+		private async Task SendMessageAsync(
+			MimeMessage message,
+			CancellationToken cancellationToken)
+		{
+			using var client = new SmtpClient();
+
+			var socketOptions = _smtpOptions.UseStartTls
+				? SecureSocketOptions.StartTls
+				: SecureSocketOptions.SslOnConnect;
+
+			try
+			{
+				await client.ConnectAsync(
+					_smtpOptions.Host,
+					_smtpOptions.Port,
+					socketOptions,
+					cancellationToken);
+
+				await client.AuthenticateAsync(
+					_smtpOptions.Username,
+					_smtpOptions.AppPassword,
+					cancellationToken);
+
+				await client.SendAsync(
+					message,
+					cancellationToken);
+			}
+			finally
+			{
+				if (client.IsConnected)
+				{
+					await client.DisconnectAsync(
+						true,
+						CancellationToken.None);
+				}
+			}
 		}
 	}
 }

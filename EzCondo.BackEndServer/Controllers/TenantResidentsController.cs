@@ -28,11 +28,8 @@ namespace EzCondo.BackEndServer.Controllers
 			[FromBody] CreateAccountInvitationRequest request,
 			CancellationToken cancellationToken)
 		{
-			request.ApartmentId = apartmentId;
-
-			var result = await invitationService.CreateAsync(
-				AccountInvitationOperation.StaffToResident,
-				null,
+			var result = await invitationService.CreateResidentAsync(
+				apartmentId,
 				request,
 				cancellationToken);
 
@@ -70,7 +67,7 @@ namespace EzCondo.BackEndServer.Controllers
 					Problem(
 						statusCode: StatusCodes.Status500InternalServerError,
 						title: "target_user_not_found",
-						detail: "Quyền Nhân viên chưa được cấu hình cho Chung cư."),
+						detail: "Quyền Cư dân chưa được cấu hình cho Chung cư."),
 
 				CreateAccountInvitationFailure.ActorNotAllowed =>
 					Forbid(),

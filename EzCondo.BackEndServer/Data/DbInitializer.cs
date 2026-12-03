@@ -458,8 +458,17 @@ namespace EzCondo.BackEndServer.Data
 			new("tenant.apartments.read_own", "Xem căn hộ của bản thân"),
 			new("tenant.residents.read", "Xem cư dân"),
 			new(
+				"tenant.tenant_info.read",
+				"Xem thông tin chung cư"),
+			new(
+				"tenant.operations_dashboard.read",
+				"Xem Dashboard tổng quan vận hành"),
+			new(
 				"tenant.notifications.read",
 				"Xem thông báo trong tenant"),
+			new(
+				"tenant.reports.read",
+				"Xem báo cáo vận hành chung cư"),
 			new(
 				InviteManagersPermissionCode,
 				"Mời quản lý tham gia tenant"),
@@ -469,6 +478,9 @@ namespace EzCondo.BackEndServer.Data
 			new(
 				"tenant.reports.submit",
 				"Gửi báo cáo vận hành cho Chủ chung cư"),
+			new(
+				"tenant.reports.approve",
+				"Phê duyệt báo cáo vận hành chung cư"),
 			new("tenant.reports.update", "Cập nhật báo cáo vận hành chung cư"),
 			new("tenant.residents.create", "Tạo hồ sơ cư dân"),
 			new("tenant.residents.update", "Cập nhật hồ sơ cư dân"),
@@ -545,15 +557,15 @@ namespace EzCondo.BackEndServer.Data
 				{
 					"tenant.settings.read", "tenant.settings.update",
 					"tenant.roles.read", "tenant.roles.create", "tenant.roles.update",
-					"tenant.roles.delete", "tenant.roles.assign",
+					"tenant.roles.delete", "tenant.roles.assign", "tenant.operations_dashboard.read",
 					InviteManagersPermissionCode,
 					RevokeManagerInvitationPermissionCode,
 					"tenant.staff.read", "tenant.notifications.read",
-					"tenant.staff.update",
+					"tenant.staff.update", "tenant.reports.read", "tenant.reports.approve",
 					"tenant.staff.assign_role",
 					"tenant.apartments.read", "tenant.residents.read", "tenant.contracts.read",
 					"tenant.services.read", "tenant.billing_periods.read", "tenant.invoices.read",
-					"tenant.payments.read",
+					"tenant.payments.read", "tenant.tenant_info.read",
 					"tenant.payroll_batches.read", "tenant.payroll_batches.approve",
 					"tenant.payroll_batches.reject",
 					"tenant.refunds.read", "tenant.refunds.approve", "tenant.refunds.reject",
@@ -581,7 +593,7 @@ namespace EzCondo.BackEndServer.Data
 					"tenant.services.change_status", "tenant.reports.update",
 					"tenant.billing_periods.read", "tenant.billing_periods.create",
 					"tenant.billing_periods.update", "tenant.billing_periods.issue",
-					"tenant.billing_periods.close", "tenant.notifications.read",
+					"tenant.billing_periods.close",
 					"tenant.payments.read", "tenant.payments.reconcile",
 					"tenant.payroll_batches.read", "tenant.payroll_batches.create",
 					"tenant.payroll_batches.update", "tenant.payroll_batches.submit",
@@ -590,7 +602,7 @@ namespace EzCondo.BackEndServer.Data
 					"tenant.refunds.submit", "tenant.refunds.issue",
 					"tenant.complaints.read", "tenant.complaints.assign",
 					"tenant.complaints.update", "tenant.complaints.resolve",
-					"tenant.documents.read",
+					"tenant.documents.read", "tenant.notifications.read",
 					"tenant.reports.financial", "tenant.reports.staff",
 					"tenant.reports.population", "tenant.reports.infrastructure",
 					"tenant.profile.read_own", "tenant.ai.use"

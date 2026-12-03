@@ -24,12 +24,15 @@ using EzCondo.BackEndServer.Services.Invitations;
 using EzCondo.BackEndServer.Services.ManagementReports;
 using EzCondo.BackEndServer.Services.Payments.PayOS;
 using EzCondo.BackEndServer.Services.Payrolls;
+using EzCondo.BackEndServer.Services.PlatformDashboard;
 using EzCondo.BackEndServer.Services.Residents;
 using EzCondo.BackEndServer.Services.Staff;
 using EzCondo.BackEndServer.Services.SubscriptionInvoices;
 using EzCondo.BackEndServer.Services.SubscriptionPlans;
 using EzCondo.BackEndServer.Services.SubscriptionRenewals;
+using EzCondo.BackEndServer.Services.TenantInformation;
 using EzCondo.BackEndServer.Services.TenantInvoices;
+using EzCondo.BackEndServer.Services.TenantOperationsDashboard;
 using EzCondo.BackEndServer.Services.TenantProfiles;
 using EzCondo.BackEndServer.Services.Tenants;
 using EzCondo.BackEndServer.Services.TenantServices;
@@ -435,12 +438,33 @@ builder.Services.AddScoped<
 	IStaffStatusService,
 	StaffStatusService>();
 
+//Đăng ký service chức năng Đổi mật khẩu trong Tenant
+builder.Services.AddScoped<
+	ITenantPasswordChangeService,
+	TenantPasswordChangeService>();
+
 // Đăng ký service đọc hóa đơn subscription cho Tenant Admin
 builder.Services.AddScoped<
 	ITenantSubscriptionInvoiceService,
-	TenantSubscriptionInvoiceService>(); builder.Services.AddScoped<
+	TenantSubscriptionInvoiceService>(); 
+builder.Services.AddScoped<
 	ITenantServiceManagementService,
 	TenantServiceManagementService>();
+
+//Đăng ký password generator
+builder.Services.AddSingleton<
+	ITemporaryPasswordGenerator,
+	TemporaryPasswordGenerator>();
+
+//Đăng ký service chức năng xem thông tin chi tiết của chung cư của chủ chung cư
+builder.Services.AddScoped<
+	ITenantInformationService,
+	TenantInformationService>();
+
+//Đăng ky service chức năng Platform Dashboard
+builder.Services.AddScoped<
+	IPlatformDashboardService,
+	PlatformDashboardService>();
 
 // Đăng ký service tạo hoặc tái sử dụng PayOS payment link
 builder.Services.AddScoped<
@@ -541,6 +565,111 @@ builder.Services.AddAuthorization(options =>
 			policy.RequireClaim(
 				AppClaimTypes.Scope,
 				"platform");
+		});
+
+	options.AddPolicy(
+		AuthPolicies.PlatformDashboardRead,
+		policy =>
+		{
+			policy.RequireAuthenticatedUser();
+
+			policy.RequireClaim(
+				AppClaimTypes.Scope,
+				"platform");
+
+			policy.AddRequirements(
+				new PermissionRequirement(
+					"platform.reports.read"));
+		});
+
+	options.AddPolicy(
+		AuthPolicies.TenantInformationRead,
+		policy =>
+		{
+			policy.RequireAuthenticatedUser();
+
+			policy.RequireClaim(
+				AppClaimTypes.Scope,
+				"tenant");
+
+			policy.AddRequirements(
+				new PermissionRequirement(
+					"tenant.tenant_info.read"));
+		});
+
+	options.AddPolicy(
+		AuthPolicies.TenantPayrollRead,
+		policy =>
+		{
+			policy.RequireAuthenticatedUser();
+
+			policy.RequireClaim(
+				AppClaimTypes.Scope,
+				"tenant");
+
+			policy.AddRequirements(
+				new PermissionRequirement(
+					"tenant.payroll_batches.read"));
+		});
+
+	options.AddPolicy(
+		AuthPolicies.TenantPayrollApprove,
+		policy =>
+		{
+			policy.RequireAuthenticatedUser();
+
+			policy.RequireClaim(
+				AppClaimTypes.Scope,
+				"tenant");
+
+			policy.AddRequirements(
+				new PermissionRequirement(
+					"tenant.payroll_batches.approve"));
+		});
+
+	options.AddPolicy(
+		AuthPolicies.TenantOperationsDashboardRead,
+		policy =>
+		{
+			policy.RequireAuthenticatedUser();
+
+			policy.RequireClaim(
+				AppClaimTypes.Scope,
+				"tenant");
+
+			policy.AddRequirements(
+				new PermissionRequirement(
+					"tenant.operations_dashboard.read"));
+		});
+
+	options.AddPolicy(
+		AuthPolicies.TenantManagementReportApprove,
+		policy =>
+		{
+			policy.RequireAuthenticatedUser();
+
+			policy.RequireClaim(
+				AppClaimTypes.Scope,
+				"tenant");
+
+			policy.AddRequirements(
+				new PermissionRequirement(
+					"tenant.reports.approve"));
+		});
+
+	options.AddPolicy(
+		AuthPolicies.TenantManagementReportRead,
+		policy =>
+		{
+			policy.RequireAuthenticatedUser();
+
+			policy.RequireClaim(
+				AppClaimTypes.Scope,
+				"tenant");
+
+			policy.AddRequirements(
+				new PermissionRequirement(
+					"tenant.reports.read"));
 		});
 
 	options.AddPolicy(
@@ -1016,6 +1145,11 @@ builder.Services.AddScoped<
 	IApartmentStatusService,
 	ApartmentStatusService>();
 
+//Đăng ký service chức năng Dashboard tổng quan vận hành chung cư của Chủ chung cư
+builder.Services.AddScoped<
+	ITenantOperationsDashboardService,
+	TenantOperationsDashboardService>();
+
 //Đăng ký service import hợp đồng
 builder.Services
 	.AddOptions<ContractStorageOptions>()
@@ -1186,8 +1320,6 @@ await using (var scope = app.Services.CreateAsyncScope())
 await DataBaseSeeder.SeedPlatformAccountsAsync(
 	app.Services,
 	CancellationToken.None);
-
-
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment() || swaggerEnabled)

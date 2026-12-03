@@ -1,6 +1,9 @@
 ﻿using EzCondo.BackEndServer.Contracts.AccountInvitations;
+using EzCondo.BackEndServer.Contracts.Managers;
+using EzCondo.BackEndServer.Contracts.Staff;
 using EzCondo.BackEndServer.Data;
 using EzCondo.BackEndServer.Data.Entities.SchemaIdentity;
+using EzCondo.BackEndServer.Data.Entities.SchemaSecurity;
 using EzCondo.BackEndServer.Data.Entities.SchemaTenant;
 using EzCondo.BackEndServer.Data.Enums;
 using EzCondo.BackEndServer.Infrastructure.Email;
@@ -18,26 +21,26 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 		IInvitationTokenService tokenService,
 		IInvitationTargetResolver targetResolver,
 		IInvitationDeliveryService deliveryService,
+		ITemporaryPasswordGenerator temporaryPasswordGenerator,
 		TimeProvider timeProvider,
 		ILogger<AccountInvitationWorkflowService> logger)
 		: IAccountInvitationWorkflowService
 	{
 		private static readonly TimeSpan InvitationLifeTime = TimeSpan.FromHours(48);
 
-		public async Task<CreateAccountInvitationResult> CreateAsync(
-			AccountInvitationOperation operation, 
-			Guid? routeTenantId, 
-			CreateAccountInvitationRequest request, 
+		public async Task<CreateAccountInvitationResult> CreateTenantAdminAsync(
+			Guid tenantId,
+			CreateAccountInvitationRequest request,
 			CancellationToken cancellationToken = default)
 		{
 			ArgumentNullException.ThrowIfNull(request);
 
 			var resolutionResult = await targetResolver.ResolveAsync(
-				operation,
-				routeTenantId,
+				AccountInvitationOperation.PlatformToTenantAdmin,
+				tenantId,
 				cancellationToken);
 
-			if(!resolutionResult.IsSuccess ||
+			if (!resolutionResult.IsSuccess ||
 				resolutionResult.Value is null)
 			{
 				return CreateAccountInvitationResult.Failed(
@@ -50,7 +53,7 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 
 			var rawFullName = request.FullName?.Trim();
 
-			if(string.IsNullOrWhiteSpace(rawEmail) ||
+			if (string.IsNullOrWhiteSpace(rawEmail) ||
 				string.IsNullOrWhiteSpace(rawFullName))
 			{
 				return CreateAccountInvitationResult.Failed(
@@ -69,61 +72,26 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				? null
 				: request.PhoneNumber.Trim();
 
-			if(string.IsNullOrWhiteSpace(email) ||
+			if (string.IsNullOrWhiteSpace(email) ||
 				string.IsNullOrWhiteSpace(fullName))
 			{
 				return CreateAccountInvitationResult.Failed(
 					CreateAccountInvitationFailure.InvalidOperation);
 			}
 
-			if(resolution.RequiresApartmentAndContract &&
-				(!request.ApartmentId.HasValue ||
-				!request.ContractId.HasValue))
-			{
-				return CreateAccountInvitationResult.Failed(
-					CreateAccountInvitationFailure.ResidentBindingRequired);
-			}
-
-			if(!resolution.RequiresApartmentAndContract &&
-				(request.ApartmentId.HasValue ||
-				request.ContractId.HasValue))
-			{
-				return CreateAccountInvitationResult.Failed(
-					CreateAccountInvitationFailure.InvalidOperation);
-			}
-
-			if((request.BankName is null) !=
+			if ((request.BankName is null) !=
 				(request.BankAccountNumber is null))
 			{
 				return CreateAccountInvitationResult.Failed(
 					CreateAccountInvitationFailure.InvalidOperation);
 			}
 
-			var isStaffTarget = string.Equals(
-				resolution.TargetRoleCode,
-				DbInitializer.StaffRoleCode,
-				StringComparison.OrdinalIgnoreCase);
-
-			decimal? monthlyBaseSalary = null;
-			int? standardWorkingDays = null;
-			decimal? standardDailySalary = null;
-
-			if (isStaffTarget)
+			if (request.ApartmentId.HasValue ||
+				request.ContractId.HasValue ||
+				request.MonthlyBaseSalary.HasValue)
 			{
-				standardWorkingDays = StaffSalaryCalculator.StandardWorkingDays;
-
-				if (!request.MonthlyBaseSalary.HasValue ||
-					request.MonthlyBaseSalary.Value <= 0)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.InvalidOperation);
-				}
-
-				monthlyBaseSalary = request.MonthlyBaseSalary.Value;
-
-				standardDailySalary =
-					StaffSalaryCalculator.CalculateStandardDailySalary(
-						monthlyBaseSalary.Value);
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.InvalidOperation);
 			}
 
 			var now = timeProvider.GetUtcNow();
@@ -141,7 +109,7 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					""")
 				.SingleOrDefaultAsync(cancellationToken);
 
-			if(tenant is null)
+			if (tenant is null)
 			{
 				return CreateAccountInvitationResult.Failed(
 					CreateAccountInvitationFailure.TenantNotFound);
@@ -168,7 +136,7 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					x.Status == UserStatusEnum.Active &&
 					(
 						(
-							resolution.TargetRoleCode == 
+							resolution.TargetRoleCode ==
 								DbInitializer.TenantAdminRoleCode &&
 							x.TenantId == null
 						)
@@ -210,102 +178,9 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					CreateAccountInvitationFailure.ActiveInvitationAlreadyExists);
 			}
 
-			Apartment? apartment = null;
-			Contract? contract = null;
-
-			if (resolution.RequiresApartmentAndContract)
-			{
-				apartment = await dbcontext.Apartments
-					.FromSqlInterpolated(
-						$"""
-						SELECT *
-						FROM tenant.apartments
-						WHERE id = {request.ApartmentId!.Value}
-							AND tenant_id = {resolution.TenantId}
-							AND is_deleted = false
-						FOR UPDATE
-						""")
-					.SingleOrDefaultAsync(cancellationToken);
-
-				if (apartment is null)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ApartmentNotFound);
-				}
-
-				var activeApartmentInvitationExists =
-					await dbcontext.Invitations.AnyAsync(
-						x =>
-							x.TenantId == resolution.TenantId &&
-							x.ApartmentId == apartment.Id &&
-							!x.IsDeleted &&
-							(
-								x.Status == InvitationStatusEnum.PendingDelivery ||
-								x.Status == InvitationStatusEnum.Sent
-							),
-						cancellationToken);
-
-				if (activeApartmentInvitationExists)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ActiveInvitationAlreadyExists);
-				}
-
-				if(apartment.OccupancyStatus !=
-						ApartmentOccupancyStatusEnum.Occupied)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ApartmentNotOccupied);
-				}
-
-				if (apartment.ApartmentRenter.HasValue)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ApartmentAlreadyHasResident);
-				}
-
-				contract = await dbcontext.Contracts
-					.FromSqlInterpolated(
-						$"""
-						SELECT *
-						FROM tenant.contracts
-						WHERE id = {request.ContractId!.Value}
-							AND tenant_id = {resolution.TenantId}
-							AND apartment_id = {request.ApartmentId!.Value}
-							AND is_deleted = false
-						FOR UPDATE
-						""")
-					.SingleOrDefaultAsync(cancellationToken);
-						
-				if(contract is null)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ContractNotFound);
-				}
-
-				if(contract.ApartmentId != request.ApartmentId.Value)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ContractApartmentMismatch);
-				}
-
-				if(contract.StartsAt > now ||
-					contract.EndsAt <= now)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ContractNotActive);
-				}
-
-				if (contract.ResidentId.HasValue)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ContractAlreadyAssigned);
-				}
-			}
-
 			var targetUser = await userManager.FindByEmailAsync(email);
 
-			if(targetUser is not null)
+			if (targetUser is not null)
 			{
 				var reusable =
 					targetUser.TenantId == resolution.TenantId &&
@@ -347,9 +222,6 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				targetUser.EmployeementContract = request.EmploymentContract;
 				targetUser.BankName = request.BankName;
 				targetUser.BankAccountNumber = request.BankAccountNumber;
-				targetUser.MonthlyBaseSalary = monthlyBaseSalary;
-				targetUser.StandardWorkingDays = standardWorkingDays;
-				targetUser.StandardDailySalary = standardDailySalary;
 
 				var updateResult = await userManager.UpdateAsync(targetUser);
 
@@ -377,9 +249,6 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					Status = UserStatusEnum.Inviting,
 					EmailConfirmed = false,
 					LockoutEnabled = true,
-					MonthlyBaseSalary = monthlyBaseSalary,
-					StandardWorkingDays = standardWorkingDays,
-					StandardDailySalary = standardDailySalary,
 					CreatedAt = now
 				};
 
@@ -392,7 +261,7 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				}
 			}
 
-			if(phoneNumber is not null &&
+			if (phoneNumber is not null &&
 				await dbcontext.Users.AnyAsync(
 					x =>
 						x.Id != targetUser.Id &&
@@ -417,7 +286,7 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					CreateAccountInvitationFailure.CitizenIdAlreadyAssigned);
 			}
 
-			if(resolution.TargetRoleCode ==
+			if (resolution.TargetRoleCode ==
 					DbInitializer.TenantAdminRoleCode &&
 				await dbcontext.UserRoles.AnyAsync(
 					x =>
@@ -444,8 +313,6 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				Status = InvitationStatusEnum.PendingDelivery,
 				CreatedAt = now,
 				ExpiresAt = now.Add(InvitationLifeTime),
-				ApartmentId = apartment?.Id,
-				ContractId = contract?.Id
 			};
 
 			dbcontext.Invitations.Add(invitation);
@@ -456,9 +323,9 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				await transaction.CommitAsync(cancellationToken);
 			}
 			catch (DbUpdateException exception)
-				when (exception.InnerException is 
+				when (exception.InnerException is
 						PostgresException postgresException &&
-					postgresException.SqlState == 
+					postgresException.SqlState ==
 						PostgresErrorCodes.UniqueViolation)
 			{
 				logger.LogWarning(
@@ -499,6 +366,1478 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					invitation.EmailSendAttemptCount,
 					invitation.ApartmentId,
 					invitation.ContractId));
+		}
+
+		public async Task<CreateAccountInvitationResult> CreateResidentAsync(
+			Guid apartmentId,
+			CreateAccountInvitationRequest request,
+			CancellationToken cancellationToken = default)
+		{
+			ArgumentNullException.ThrowIfNull(request);
+
+			if (apartmentId == Guid.Empty ||
+				!request.ContractId.HasValue)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ResidentBindingRequired);
+			}
+
+			if (request.ApartmentId.HasValue &&
+				request.ApartmentId.Value != apartmentId)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.InvalidOperation);
+			}
+
+			if (request.MonthlyBaseSalary.HasValue)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.InvalidOperation);
+			}
+
+			var email = request.Email?.Trim().ToLowerInvariant();
+			var fullName = request.FullName?.Trim();
+
+			var citizenId = string.IsNullOrWhiteSpace(request.CitizenId)
+				? null
+				: request.CitizenId.Trim();
+
+			var phoneNumber = string.IsNullOrWhiteSpace(request.PhoneNumber)
+				? null
+				: request.PhoneNumber.Trim();
+
+			if (string.IsNullOrWhiteSpace(email) ||
+				string.IsNullOrWhiteSpace(fullName))
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.InvalidOperation);
+			}
+
+			if ((request.BankName is null) !=
+				(request.BankAccountNumber is null))
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.InvalidOperation);
+			}
+
+			var resolutionResult =
+				await targetResolver.ResolveAsync(
+					AccountInvitationOperation.StaffToResident,
+					routeTenantId: null,
+					cancellationToken);
+
+			if (!resolutionResult.IsSuccess ||
+				resolutionResult.Value is null)
+			{
+				return CreateAccountInvitationResult.Failed(
+					resolutionResult.Failure);
+			}
+
+			var resolution = resolutionResult.Value;
+			var now = timeProvider.GetUtcNow();
+
+			await using var transaction =
+				await dbcontext.Database.BeginTransactionAsync(
+					cancellationToken);
+
+			var tenant = await dbcontext.Tenants
+				.FromSqlInterpolated(
+					$"""
+            SELECT *
+            FROM platform.tenants
+            WHERE id = {resolution.TenantId}
+            FOR UPDATE
+            """)
+				.SingleOrDefaultAsync(cancellationToken);
+
+			if (tenant is null)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.TenantNotFound);
+			}
+
+			var tenantAvailable =
+				tenant.Status == TenantStatusEnum.Active ||
+				(
+					tenant.Status == TenantStatusEnum.Trial &&
+					tenant.TrialEndsAt.HasValue &&
+					tenant.TrialEndsAt.Value > now
+				);
+
+			if (!tenantAvailable)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.TenantUnavailable);
+			}
+
+			var apartment = await dbcontext.Apartments
+				.FromSqlInterpolated(
+					$"""
+            SELECT *
+            FROM tenant.apartments
+            WHERE id = {apartmentId}
+              AND tenant_id = {resolution.TenantId}
+              AND is_deleted = false
+            FOR UPDATE
+            """)
+				.SingleOrDefaultAsync(cancellationToken);
+
+			if (apartment is null)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ApartmentNotFound);
+			}
+
+			if (apartment.OccupancyStatus !=
+				ApartmentOccupancyStatusEnum.Occupied)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ApartmentNotOccupied);
+			}
+
+			if (apartment.ApartmentRenter.HasValue)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ApartmentAlreadyHasResident);
+			}
+
+			var activeApartmentInvitationExists =
+				await dbcontext.Invitations.AnyAsync(
+					x =>
+						x.TenantId == resolution.TenantId &&
+						x.ApartmentId == apartmentId &&
+						!x.IsDeleted &&
+						(
+							x.Status == InvitationStatusEnum.PendingDelivery ||
+							x.Status == InvitationStatusEnum.Sent
+						),
+					cancellationToken);
+
+			if (activeApartmentInvitationExists)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ActiveInvitationAlreadyExists);
+			}
+
+			var contract = await dbcontext.Contracts
+				.FromSqlInterpolated(
+					$"""
+            SELECT *
+            FROM tenant.contracts
+            WHERE id = {request.ContractId!.Value}
+              AND tenant_id = {resolution.TenantId}
+              AND apartment_id = {apartmentId}
+              AND is_deleted = false
+            FOR UPDATE
+            """)
+				.SingleOrDefaultAsync(cancellationToken);
+
+			if (contract is null)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ContractNotFound);
+			}
+
+			if (contract.ApartmentId != apartmentId)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ContractApartmentMismatch);
+			}
+
+			if (contract.StartsAt > now ||
+				contract.EndsAt <= now)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ContractNotActive);
+			}
+
+			if (contract.ResidentId.HasValue)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ContractAlreadyAssigned);
+			}
+
+			var targetUser =
+				await userManager.FindByEmailAsync(email);
+
+			if (targetUser is not null)
+			{
+				var reusable =
+					targetUser.TenantId == resolution.TenantId &&
+					!targetUser.IsDeleted &&
+					targetUser.Status == UserStatusEnum.Inviting &&
+					!await userManager.HasPasswordAsync(targetUser) &&
+					!await dbcontext.UserRoles.AnyAsync(
+						x =>
+							x.UserId == targetUser.Id &&
+							x.RevokedAt == null,
+						cancellationToken);
+
+				if (!reusable)
+				{
+					return CreateAccountInvitationResult.Failed(
+						CreateAccountInvitationFailure.EmailAlreadyAssigned);
+				}
+
+				var targetHasInvitation =
+					await dbcontext.Invitations.AnyAsync(
+						x =>
+							x.TargetUserId == targetUser.Id &&
+							!x.IsDeleted &&
+							(
+								x.Status == InvitationStatusEnum.PendingDelivery ||
+								x.Status == InvitationStatusEnum.Sent
+							),
+						cancellationToken);
+
+				if (targetHasInvitation)
+				{
+					return CreateAccountInvitationResult.Failed(
+						CreateAccountInvitationFailure.ActiveInvitationAlreadyExists);
+				}
+
+				targetUser.FullName = fullName;
+				targetUser.CitizenId = citizenId;
+				targetUser.PhoneNumber = phoneNumber;
+				targetUser.DateOfBirth = request.DateOfBirth;
+				targetUser.EmployeementContract =
+					request.EmploymentContract;
+				targetUser.BankName = request.BankName;
+				targetUser.BankAccountNumber =
+					request.BankAccountNumber;
+
+				var updateResult =
+					await userManager.UpdateAsync(targetUser);
+
+				if (!updateResult.Succeeded)
+				{
+					return CreateAccountInvitationResult.Failed(
+						CreateAccountInvitationFailure.EmailAlreadyAssigned);
+				}
+			}
+			else
+			{
+				targetUser = new User
+				{
+					Id = Guid.NewGuid(),
+					UserName = email,
+					Email = email,
+					FullName = fullName,
+					CitizenId = citizenId,
+					PhoneNumber = phoneNumber,
+					DateOfBirth = request.DateOfBirth,
+					EmployeementContract =
+						request.EmploymentContract,
+					BankName = request.BankName,
+					BankAccountNumber =
+						request.BankAccountNumber,
+					TenantId = resolution.TenantId,
+					Status = UserStatusEnum.Inviting,
+					EmailConfirmed = false,
+					LockoutEnabled = true,
+					CreatedAt = now
+				};
+
+				var createResult =
+					await userManager.CreateAsync(targetUser);
+
+				if (!createResult.Succeeded)
+				{
+					return CreateAccountInvitationResult.Failed(
+						CreateAccountInvitationFailure.EmailAlreadyAssigned);
+				}
+			}
+
+			if (phoneNumber is not null &&
+				await dbcontext.Users.AnyAsync(
+					x =>
+						x.Id != targetUser.Id &&
+						x.PhoneNumber == phoneNumber &&
+						!x.IsDeleted,
+					cancellationToken))
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.PhoneAlreadyAssigned);
+			}
+
+			if (citizenId is not null &&
+				await dbcontext.Users.AnyAsync(
+					x =>
+						x.Id != targetUser.Id &&
+						x.TenantId == resolution.TenantId &&
+						x.CitizenId == citizenId &&
+						!x.IsDeleted,
+					cancellationToken))
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.CitizenIdAlreadyAssigned);
+			}
+
+			var generatedToken = tokenService.Generate();
+
+			var invitation = new Invitation
+			{
+				Id = Guid.NewGuid(),
+				TenantId = resolution.TenantId,
+				RoleId = resolution.TargetRoleId,
+				TargetUserId = targetUser.Id,
+				CreatedBy = resolution.ActorId,
+				Email = email,
+				TokenHash = generatedToken.Hash,
+				Status = InvitationStatusEnum.PendingDelivery,
+				CreatedAt = now,
+				ExpiresAt = now.Add(InvitationLifeTime),
+				ApartmentId = apartmentId,
+				ContractId = contract.Id
+			};
+
+			dbcontext.Invitations.Add(invitation);
+
+			try
+			{
+				await dbcontext.SaveChangesAsync(cancellationToken);
+				await transaction.CommitAsync(cancellationToken);
+			}
+			catch (DbUpdateException exception)
+			{
+				logger.LogWarning(
+					exception,
+					"Không thể tạo lời mời Resident. TenantId={TenantId}",
+					resolution.TenantId);
+
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.ConcurrencyConflict);
+			}
+
+			var emailMessage = new InvitationEmailMessage(
+				RecipientEmail: email,
+				RecipientName: fullName,
+				TenantName: tenant.LegalName,
+				TenantSlug: tenant.Slug,
+				RecipientType: InvitationRecipientType.Resident,
+				RawToken: generatedToken.Value,
+				TokenExpiresAt: invitation.ExpiresAt);
+
+			await deliveryService.DeliverAsync(
+				invitation,
+				emailMessage,
+				CancellationToken.None);
+
+			return CreateAccountInvitationResult.Success(
+				new AccountInvitationResponse(
+					invitation.Id,
+					resolution.TenantId,
+					targetUser.Id,
+					resolution.TargetRoleId,
+					resolution.TargetRoleCode,
+					email,
+					targetUser.FullName,
+					invitation.Status,
+					invitation.ExpiresAt,
+					invitation.EmailSentAt,
+					invitation.EmailSendAttemptCount,
+					invitation.ApartmentId,
+					invitation.ContractId));
+		}
+
+		public async Task<ManagerProfileResult> CreateManagerAsync(
+			CreateManagerProfileRequest request,
+			CancellationToken cancellationToken = default)
+		{
+			ArgumentNullException.ThrowIfNull(request);
+
+			var email = request.Email?.Trim().ToLowerInvariant();
+
+			var fullName = request.FullName?.Trim();
+
+			var phoneNumber = string.IsNullOrWhiteSpace(request.PhoneNumber)
+				? null
+				: request.PhoneNumber.Trim();
+
+			var citizenId = string.IsNullOrWhiteSpace(request.CitizenId)
+				? null
+				: request.CitizenId.Trim();
+
+			var bankName = string.IsNullOrWhiteSpace(request.BankName)
+				? null
+				: request.BankName.Trim();
+
+			var bankAccountNumber = string.IsNullOrWhiteSpace(request.BankAccountNumber)
+				? null
+				: request.BankAccountNumber.Trim();
+
+			if ((bankName is null) != (bankAccountNumber is null))
+			{
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.InvalidRequest);
+			}
+
+			if (string.IsNullOrWhiteSpace(email) ||
+				string.IsNullOrWhiteSpace(fullName))
+			{
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.InvalidRequest);
+			}
+
+			var resolutionResult =
+				await targetResolver.ResolveAsync(
+					AccountInvitationOperation.TenantAdminToManager,
+					routeTenantId: null,
+					cancellationToken);
+
+			if (!resolutionResult.IsSuccess ||
+				resolutionResult.Value is null)
+			{
+				return ManagerProfileResult.Failed(
+					MapResolutionFailure(
+						resolutionResult.Failure));
+			}
+
+			var resolution = resolutionResult.Value;
+			var now = timeProvider.GetUtcNow();
+
+			await using var transaction =
+				await dbcontext.Database.BeginTransactionAsync(
+					cancellationToken);
+
+			var tenant = await dbcontext.Tenants
+				.FromSqlInterpolated(
+					$"""
+            SELECT *
+            FROM platform.tenants
+            WHERE id = {resolution.TenantId}
+            FOR UPDATE
+            """)
+				.SingleOrDefaultAsync(cancellationToken);
+
+			if (tenant is null)
+			{
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.TenantNotFound);
+			}
+
+			var tenantAvailable =
+				tenant.Status == TenantStatusEnum.Active ||
+				(
+					tenant.Status == TenantStatusEnum.Trial &&
+					tenant.TrialEndsAt.HasValue &&
+					tenant.TrialEndsAt.Value > now
+				);
+
+			if (!tenantAvailable)
+			{
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.TenantUnavailable);
+			}
+
+			var managerExists =
+				await dbcontext.UserRoles.AnyAsync(
+					x =>
+						x.TenantId == resolution.TenantId &&
+						x.Scope == RoleScopeEnum.Tenant &&
+						x.RevokedAt == null &&
+						x.Role.Scope == RoleScopeEnum.Tenant &&
+						x.Role.TenantId == resolution.TenantId &&
+						x.Role.Code == DbInitializer.ManagerRoleCode &&
+						!x.Role.IsDeleted &&
+						!x.User.IsDeleted,
+					cancellationToken);
+
+			if (managerExists)
+			{
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.ManagerAlreadyExists);
+			}
+
+			var pendingInvitationExists =
+				await dbcontext.Invitations.AnyAsync(
+					x =>
+						x.TenantId == resolution.TenantId &&
+						x.RoleId == resolution.TargetRoleId &&
+						!x.IsDeleted &&
+						(
+							x.Status == InvitationStatusEnum.PendingDelivery ||
+							x.Status == InvitationStatusEnum.Sent
+						),
+					cancellationToken);
+
+			if (pendingInvitationExists)
+			{
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.ActiveInvitationAlreadyExists);
+			}
+
+			var existingUser =
+				await userManager.FindByEmailAsync(email);
+
+			if (existingUser is not null)
+			{
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.EmailAlreadyAssigned);
+			}
+
+			if (phoneNumber is not null &&
+				await dbcontext.Users.AnyAsync(
+					x =>
+						x.PhoneNumber == phoneNumber &&
+						!x.IsDeleted,
+					cancellationToken))
+			{
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.PhoneAlreadyAssigned);
+			}
+
+			if (citizenId is not null &&
+				await dbcontext.Users.AnyAsync(
+					x =>
+						x.TenantId == resolution.TenantId &&
+						x.CitizenId == citizenId &&
+						!x.IsDeleted,
+					cancellationToken))
+			{
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.CitizenIdAlreadyAssigned);
+			}
+
+			var temporaryPassword =
+				temporaryPasswordGenerator.Generate();
+
+			var manager = new User
+			{
+				Id = Guid.NewGuid(),
+				UserName = email,
+				Email = email,
+				FullName = fullName,
+				PhoneNumber = phoneNumber,
+				DateOfBirth = request.DateOfBirth,
+				CitizenId = citizenId,
+				EmployeementContract =
+					request.EmploymentContract,
+				BankName = bankName,
+				BankAccountNumber = bankAccountNumber,
+				TenantId = resolution.TenantId,
+				Status = UserStatusEnum.Active,
+				StaffStatus = StaffStatusEnum.Working,
+				EmailConfirmed = true,
+				LockoutEnabled = true,
+				FirstPasswordSetAt = null,
+				CreatedAt = now
+			};
+
+			var createUserResult =
+				await userManager.CreateAsync(
+					manager,
+					temporaryPassword);
+
+			if (!createUserResult.Succeeded)
+			{
+				logger.LogWarning(
+					"Không thể tạo tài khoản Manager {Email}: {Errors}",
+					email,
+					string.Join(
+						"; ",
+						createUserResult.Errors.Select(
+							x => x.Description)));
+
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.InvalidRequest);
+			}
+
+			dbcontext.UserRoles.Add(
+				new UserRole
+				{
+					Id = Guid.NewGuid(),
+					Scope = RoleScopeEnum.Tenant,
+					TenantId = resolution.TenantId,
+					UserId = manager.Id,
+					RoleId = resolution.TargetRoleId,
+					GrantedByUserId = resolution.ActorId,
+					GrantedAt = now
+				});
+
+			var generatedToken = tokenService.Generate();
+
+			var invitation = new Invitation
+			{
+				Id = Guid.NewGuid(),
+				TenantId = resolution.TenantId,
+				RoleId = resolution.TargetRoleId,
+				TargetUserId = manager.Id,
+				CreatedBy = resolution.ActorId,
+				Email = email,
+				TokenHash = generatedToken.Hash,
+
+				// Credentials-first: token không dùng để kích hoạt.
+				// MaxValue biểu diễn lời mời không hết hạn trong demo.
+				ExpiresAt = DateTimeOffset.MaxValue,
+
+				Status = InvitationStatusEnum.PendingDelivery,
+				CreatedAt = now
+			};
+
+			dbcontext.Invitations.Add(invitation);
+
+			try
+			{
+				await dbcontext.SaveChangesAsync(
+					cancellationToken);
+
+				await transaction.CommitAsync(
+					cancellationToken);
+			}
+			catch (DbUpdateException exception)
+			{
+				logger.LogWarning(
+					exception,
+					"Không thể tạo Manager do concurrency. " +
+					"TenantId={TenantId}",
+					resolution.TenantId);
+
+				return ManagerProfileResult.Failed(
+					ManagerProfileFailure.ConcurrencyConflict);
+			}
+
+			var emailMessage =
+				new InvitationEmailMessage(
+					RecipientEmail: email,
+					RecipientName: fullName,
+					TenantName: tenant.LegalName,
+					TenantSlug: tenant.Slug,
+					RecipientType: InvitationRecipientType.Manager,
+					RawToken: generatedToken.Value,
+					TokenExpiresAt: DateTimeOffset.MaxValue,
+					TemporaryPassword: temporaryPassword);
+
+			await deliveryService.DeliverAsync(
+				invitation,
+				emailMessage,
+				CancellationToken.None);
+
+			return ManagerProfileResult.Success(
+				new ManagerProfileResponse(
+					invitation.Id,
+					manager.Id,
+					resolution.TenantId,
+					email,
+					fullName,
+					manager.Status,
+					manager.StaffStatus!.Value,
+					invitation.Status,
+					invitation.EmailSentAt,
+					RequiresPasswordChange: true));
+		}
+
+		public async Task<ResendManagerInvitationEmailResult>
+			ResendManagerInvitationEmailAsync(
+		CancellationToken cancellationToken = default)
+		{
+			var resolutionResult =
+				await targetResolver.ResolveAsync(
+					AccountInvitationOperation.TenantAdminToManager,
+					routeTenantId: null,
+					cancellationToken);
+
+			if (!resolutionResult.IsSuccess ||
+				resolutionResult.Value is null)
+			{
+				return ResendManagerInvitationEmailResult.Failed(
+					MapResendResolutionFailure(
+						resolutionResult.Failure));
+			}
+
+			var resolution = resolutionResult.Value;
+			var now = timeProvider.GetUtcNow();
+
+			await using var transaction =
+				await dbcontext.Database.BeginTransactionAsync(
+					cancellationToken);
+
+			var tenant = await dbcontext.Tenants
+				.FromSqlInterpolated(
+					$"""
+            SELECT *
+            FROM platform.tenants
+            WHERE id = {resolution.TenantId}
+            FOR UPDATE
+            """)
+				.SingleOrDefaultAsync(cancellationToken);
+
+			if (tenant is null)
+			{
+				return ResendManagerInvitationEmailResult.Failed(
+					ResendManagerInvitationEmailFailure.TenantNotFound);
+			}
+
+			var tenantAvailable =
+				tenant.Status == TenantStatusEnum.Active ||
+				(
+					tenant.Status == TenantStatusEnum.Trial &&
+					tenant.TrialEndsAt.HasValue &&
+					tenant.TrialEndsAt.Value > now
+				);
+
+			if (!tenantAvailable)
+			{
+				return ResendManagerInvitationEmailResult.Failed(
+					ResendManagerInvitationEmailFailure.TenantUnavailable);
+			}
+
+			var managerAssignment =
+				await dbcontext.UserRoles
+					.Include(x => x.User)
+					.Include(x => x.Role)
+					.SingleOrDefaultAsync(
+						x =>
+							x.Scope == RoleScopeEnum.Tenant &&
+							x.TenantId == resolution.TenantId &&
+							x.RevokedAt == null &&
+							x.Role.Scope == RoleScopeEnum.Tenant &&
+							x.Role.TenantId == resolution.TenantId &&
+							x.Role.Id == resolution.TargetRoleId &&
+							x.Role.Code == DbInitializer.ManagerRoleCode &&
+							!x.Role.IsDeleted &&
+							!x.User.IsDeleted,
+						cancellationToken);
+
+			if (managerAssignment is null)
+			{
+				return ResendManagerInvitationEmailResult.Failed(
+					ResendManagerInvitationEmailFailure.ManagerNotFound);
+			}
+
+			var manager = managerAssignment.User;
+
+			if (manager.Status != UserStatusEnum.Active)
+			{
+				return ResendManagerInvitationEmailResult.Failed(
+					ResendManagerInvitationEmailFailure.ManagerNotFound);
+			}
+
+			if (manager.StaffStatus != StaffStatusEnum.Working)
+			{
+				return ResendManagerInvitationEmailResult.Failed(
+					ResendManagerInvitationEmailFailure.ManagerNotWorking);
+			}
+
+			if (manager.FirstPasswordSetAt.HasValue)
+			{
+				return ResendManagerInvitationEmailResult.Failed(
+					ResendManagerInvitationEmailFailure.ManagerAlreadyActivated);
+			}
+
+			var invitation =
+				await dbcontext.Invitations
+					.SingleOrDefaultAsync(
+						x =>
+							x.TenantId == resolution.TenantId &&
+							x.RoleId == resolution.TargetRoleId &&
+							x.TargetUserId == manager.Id &&
+							!x.IsDeleted &&
+							(
+								x.Status == InvitationStatusEnum.PendingDelivery ||
+								x.Status == InvitationStatusEnum.Sent
+							),
+						cancellationToken);
+
+			if (invitation is null)
+			{
+				return ResendManagerInvitationEmailResult.Failed(
+					ResendManagerInvitationEmailFailure.InvitationNotFound);
+			}
+
+			var temporaryPassword =
+				temporaryPasswordGenerator.Generate();
+
+			try
+			{
+				var resetToken =
+					await userManager.GeneratePasswordResetTokenAsync(
+						manager);
+
+				var resetResult =
+					await userManager.ResetPasswordAsync(
+						manager,
+						resetToken,
+						temporaryPassword);
+
+				if (!resetResult.Succeeded)
+				{
+					logger.LogWarning(
+						"Không thể reset mật khẩu tạm cho Manager {UserId}: {Errors}",
+						manager.Id,
+						string.Join(
+							"; ",
+							resetResult.Errors.Select(
+								x => x.Description)));
+
+					await transaction.RollbackAsync(
+						CancellationToken.None);
+
+					return ResendManagerInvitationEmailResult.Failed(
+						ResendManagerInvitationEmailFailure.PasswordResetFailed);
+				}
+
+				manager.FirstPasswordSetAt = null;
+				manager.UpdatedAt = now;
+
+				await dbcontext.SaveChangesAsync(
+					cancellationToken);
+
+				await transaction.CommitAsync(
+					cancellationToken);
+			}
+			catch (DbUpdateException exception)
+			{
+				logger.LogWarning(
+					exception,
+					"Không thể gửi lại email Manager do lỗi concurrency. " +
+					"TenantId={TenantId}, ManagerId={ManagerId}",
+					resolution.TenantId,
+					manager.Id);
+
+				await transaction.RollbackAsync(
+					CancellationToken.None);
+
+				return ResendManagerInvitationEmailResult.Failed(
+					ResendManagerInvitationEmailFailure.ConcurrencyConflict);
+			}
+			catch
+			{
+				await transaction.RollbackAsync(
+					CancellationToken.None);
+				throw;
+			}
+
+			var emailMessage =
+				new InvitationEmailMessage(
+					RecipientEmail: manager.Email!,
+					RecipientName: manager.FullName,
+					TenantName: tenant.LegalName,
+					TenantSlug: tenant.Slug,
+					RecipientType: InvitationRecipientType.Manager,
+
+					// Email credentials không sử dụng token.
+					RawToken: string.Empty,
+
+					TokenExpiresAt: invitation.ExpiresAt,
+					TemporaryPassword: temporaryPassword);
+
+			await deliveryService.DeliverAsync(
+				invitation,
+				emailMessage,
+				CancellationToken.None);
+
+			return ResendManagerInvitationEmailResult.Success(
+				new ResendManagerInvitationEmailResponse(
+					invitation.Id,
+					manager.Id,
+					resolution.TenantId,
+					manager.Email!,
+					manager.FullName,
+					invitation.Status,
+					invitation.EmailSentAt,
+					invitation.EmailSendAttemptCount,
+					RequiresPasswordChange: true));
+		}
+
+		public async Task<StaffProfileResult> CreateStaffAsync(
+			CreateStaffProfileRequest request,
+			CancellationToken cancellationToken = default)
+		{
+			ArgumentNullException.ThrowIfNull(request);
+
+			var email = request.Email?.Trim().ToLowerInvariant();
+			var fullName = request.FullName?.Trim();
+
+			var phoneNumber = string.IsNullOrWhiteSpace(request.PhoneNumber)
+				? null
+				: request.PhoneNumber.Trim();
+
+			var citizenId = string.IsNullOrWhiteSpace(request.CitizenId)
+				? null
+				: request.CitizenId.Trim();
+
+			var bankName = string.IsNullOrWhiteSpace(request.BankName)
+				? null
+				: request.BankName.Trim();
+
+			var bankAccountNumber =
+				string.IsNullOrWhiteSpace(request.BankAccountNumber)
+					? null
+					: request.BankAccountNumber.Trim();
+
+			if (string.IsNullOrWhiteSpace(email) ||
+				string.IsNullOrWhiteSpace(fullName))
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.InvalidRequest);
+			}
+
+			if ((bankName is null) !=
+				(bankAccountNumber is null))
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.InvalidRequest);
+			}
+
+			if (request.MonthlyBaseSalary <= 0)
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.InvalidRequest);
+			}
+
+			var standardWorkingDays =
+				request.StandardWorkingDays ??
+				StaffSalaryCalculator.StandardWorkingDays;
+
+			if (standardWorkingDays < 1 ||
+				standardWorkingDays > 31)
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.InvalidRequest);
+			}
+
+			var standardDailySalary =
+				StaffSalaryCalculator.CalculateStandardDailySalary(
+					request.MonthlyBaseSalary);
+
+			var resolutionResult =
+				await targetResolver.ResolveAsync(
+					AccountInvitationOperation.ManagerToStaff,
+					routeTenantId: null,
+					cancellationToken);
+
+			if (!resolutionResult.IsSuccess ||
+				resolutionResult.Value is null)
+			{
+				return StaffProfileResult.Failed(
+					resolutionResult.Failure switch
+					{
+						CreateAccountInvitationFailure.InvalidIdentity =>
+							StaffProfileFailure.InvalidIdentity,
+
+						CreateAccountInvitationFailure.ActorNotAllowed =>
+							StaffProfileFailure.ActorNotAllowed,
+
+						CreateAccountInvitationFailure.TenantNotFound =>
+							StaffProfileFailure.TenantNotFound,
+
+						CreateAccountInvitationFailure.TenantUnavailable =>
+							StaffProfileFailure.TenantUnavailable,
+
+						CreateAccountInvitationFailure.TargetRoleNotFound =>
+							StaffProfileFailure.TargetRoleNotFound,
+
+						_ => StaffProfileFailure.PersistenceFailure
+					});
+			}
+
+			var resolution = resolutionResult.Value;
+			var now = timeProvider.GetUtcNow();
+
+			await using var transaction =
+				await dbcontext.Database.BeginTransactionAsync(
+					cancellationToken);
+
+			var tenant = await dbcontext.Tenants
+				.FromSqlInterpolated(
+					$"""
+            SELECT *
+            FROM platform.tenants
+            WHERE id = {resolution.TenantId}
+            FOR UPDATE
+            """)
+				.SingleOrDefaultAsync(cancellationToken);
+
+			if (tenant is null)
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.TenantNotFound);
+			}
+
+			var tenantAvailable =
+				tenant.Status == TenantStatusEnum.Active ||
+				(
+					tenant.Status == TenantStatusEnum.Trial &&
+					tenant.TrialEndsAt.HasValue &&
+					tenant.TrialEndsAt.Value > now
+				);
+
+			if (!tenantAvailable)
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.TenantUnavailable);
+			}
+
+			var activeInvitationExists =
+				await dbcontext.Invitations.AnyAsync(
+					x =>
+						x.TenantId == resolution.TenantId &&
+						x.RoleId == resolution.TargetRoleId &&
+						x.Email == email &&
+						!x.IsDeleted &&
+						(
+							x.Status == InvitationStatusEnum.PendingDelivery ||
+							x.Status == InvitationStatusEnum.Sent
+						),
+					cancellationToken);
+
+			if (activeInvitationExists)
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.ActiveInvitationAlreadyExists);
+			}
+
+			var existingUser =
+				await userManager.FindByEmailAsync(email);
+
+			if (existingUser is not null)
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.EmailAlreadyAssigned);
+			}
+
+			if (phoneNumber is not null &&
+				await dbcontext.Users.AnyAsync(
+					x =>
+						x.PhoneNumber == phoneNumber &&
+						!x.IsDeleted,
+					cancellationToken))
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.PhoneAlreadyAssigned);
+			}
+
+			if (citizenId is not null &&
+				await dbcontext.Users.AnyAsync(
+					x =>
+						x.TenantId == resolution.TenantId &&
+						x.CitizenId == citizenId &&
+						!x.IsDeleted,
+					cancellationToken))
+			{
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.CitizenIdAlreadyAssigned);
+			}
+
+			var temporaryPassword =
+				temporaryPasswordGenerator.Generate();
+
+			var staff = new User
+			{
+				Id = Guid.NewGuid(),
+				UserName = email,
+				Email = email,
+				FullName = fullName,
+				PhoneNumber = phoneNumber,
+				CitizenId = citizenId,
+				DateOfBirth = request.DateOfBirth,
+				EmployeementContract = request.EmploymentContract,
+				BankName = bankName,
+				BankAccountNumber = bankAccountNumber,
+				MonthlyBaseSalary = request.MonthlyBaseSalary,
+				StandardWorkingDays = standardWorkingDays,
+				StandardDailySalary = standardDailySalary,
+				TenantId = resolution.TenantId,
+				Status = UserStatusEnum.Active,
+				StaffStatus = StaffStatusEnum.Working,
+				EmailConfirmed = true,
+				LockoutEnabled = true,
+				FirstPasswordSetAt = null,
+				CreatedAt = now
+			};
+
+			var createUserResult =
+				await userManager.CreateAsync(
+					staff,
+					temporaryPassword);
+
+			if (!createUserResult.Succeeded)
+			{
+				logger.LogWarning(
+					"Không thể tạo tài khoản Staff {Email}: {Errors}",
+					email,
+					string.Join(
+						"; ",
+						createUserResult.Errors.Select(
+							x => x.Description)));
+
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.InvalidRequest);
+			}
+
+			dbcontext.UserRoles.Add(
+				new UserRole
+				{
+					Id = Guid.NewGuid(),
+					Scope = RoleScopeEnum.Tenant,
+					TenantId = resolution.TenantId,
+					UserId = staff.Id,
+					RoleId = resolution.TargetRoleId,
+					GrantedByUserId = resolution.ActorId,
+					GrantedAt = now
+				});
+
+			// Chỉ dùng để lưu audit invitation.
+			// Không dùng token để kích hoạt tài khoản.
+			var generatedToken = tokenService.Generate();
+
+			var invitation = new Invitation
+			{
+				Id = Guid.NewGuid(),
+				TenantId = resolution.TenantId,
+				RoleId = resolution.TargetRoleId,
+				TargetUserId = staff.Id,
+				CreatedBy = resolution.ActorId,
+				Email = email,
+				TokenHash = generatedToken.Hash,
+				Status = InvitationStatusEnum.PendingDelivery,
+				CreatedAt = now,
+				ExpiresAt = DateTimeOffset.MaxValue
+			};
+
+			dbcontext.Invitations.Add(invitation);
+
+			try
+			{
+				await dbcontext.SaveChangesAsync(cancellationToken);
+				await transaction.CommitAsync(cancellationToken);
+			}
+			catch (DbUpdateException exception)
+			{
+				logger.LogWarning(
+					exception,
+					"Không thể tạo Staff do lỗi concurrency. TenantId={TenantId}",
+					resolution.TenantId);
+
+				return StaffProfileResult.Failed(
+					StaffProfileFailure.ConcurrencyConflict);
+			}
+
+			var emailMessage =
+				new InvitationEmailMessage(
+					RecipientEmail: email,
+					RecipientName: fullName,
+					TenantName: tenant.LegalName,
+					TenantSlug: tenant.Slug,
+					RecipientType: InvitationRecipientType.Staff,
+					RawToken: string.Empty,
+					TokenExpiresAt: DateTimeOffset.MaxValue,
+					TemporaryPassword: temporaryPassword);
+
+			await deliveryService.DeliverAsync(
+				invitation,
+				emailMessage,
+				CancellationToken.None);
+
+			return StaffProfileResult.Success(
+				new StaffProfileResponse(
+					invitation.Id,
+					staff.Id,
+					resolution.TenantId,
+					email,
+					fullName,
+					staff.Status,
+					staff.StaffStatus!.Value,
+					staff.MonthlyBaseSalary!.Value,
+					staff.StandardWorkingDays!.Value,
+					staff.StandardDailySalary!.Value,
+					invitation.Status,
+					invitation.EmailSentAt,
+					RequiresPasswordChange: true));
+		}
+
+		public async Task<ResendStaffInvitationEmailResult> 
+			ResendStaffInvitationEmailAsync(
+				Guid staffId,
+				CancellationToken cancellationToken = default)
+		{
+			var resolutionResult =
+				await targetResolver.ResolveAsync(
+					AccountInvitationOperation.ManagerToStaff,
+					routeTenantId: null,
+					cancellationToken);
+
+			if (!resolutionResult.IsSuccess ||
+				resolutionResult.Value is null)
+			{
+				return ResendStaffInvitationEmailResult.Failed(
+					MapStaffResendResolutionFailure(
+						resolutionResult.Failure));
+			}
+
+			var resolution = resolutionResult.Value;
+			var now = timeProvider.GetUtcNow();
+
+			await using var transaction =
+				await dbcontext.Database.BeginTransactionAsync(
+					cancellationToken);
+
+			var tenant =
+				await dbcontext.Tenants
+					.FromSqlInterpolated(
+						$"""
+                SELECT *
+                FROM platform.tenants
+                WHERE id = {resolution.TenantId}
+                FOR UPDATE
+                """)
+					.SingleOrDefaultAsync(cancellationToken);
+
+			if (tenant is null)
+			{
+				return ResendStaffInvitationEmailResult.Failed(
+					ResendStaffInvitationEmailFailure.TenantNotFound);
+			}
+
+			var tenantAvailable =
+				tenant.Status == TenantStatusEnum.Active ||
+				(
+					tenant.Status == TenantStatusEnum.Trial &&
+					tenant.TrialEndsAt.HasValue &&
+					tenant.TrialEndsAt.Value > now
+				);
+
+			if (!tenantAvailable)
+			{
+				return ResendStaffInvitationEmailResult.Failed(
+					ResendStaffInvitationEmailFailure.TenantUnavailable);
+			}
+
+			var staffAssignment =
+				await dbcontext.UserRoles
+					.Include(x => x.User)
+					.Include(x => x.Role)
+					.SingleOrDefaultAsync(
+						x =>
+							x.Scope == RoleScopeEnum.Tenant &&
+							x.TenantId == resolution.TenantId &&
+							x.UserId == staffId &&
+							x.RevokedAt == null &&
+							x.Role.Scope == RoleScopeEnum.Tenant &&
+							x.Role.TenantId == resolution.TenantId &&
+							x.Role.Id == resolution.TargetRoleId &&
+							x.Role.Code == DbInitializer.StaffRoleCode &&
+							!x.Role.IsDeleted &&
+							!x.User.IsDeleted,
+						cancellationToken);
+
+			if (staffAssignment is null)
+			{
+				return ResendStaffInvitationEmailResult.Failed(
+					ResendStaffInvitationEmailFailure.StaffNotFound);
+			}
+
+			var staff = staffAssignment.User;
+
+			if (staff.Status != UserStatusEnum.Active)
+			{
+				return ResendStaffInvitationEmailResult.Failed(
+					ResendStaffInvitationEmailFailure.StaffNotFound);
+			}
+
+			if (staff.StaffStatus != StaffStatusEnum.Working)
+			{
+				return ResendStaffInvitationEmailResult.Failed(
+					ResendStaffInvitationEmailFailure.StaffNotWorking);
+			}
+
+			if (staff.FirstPasswordSetAt.HasValue)
+			{
+				return ResendStaffInvitationEmailResult.Failed(
+					ResendStaffInvitationEmailFailure.StaffAlreadyActivated);
+			}
+
+			var invitation =
+				await dbcontext.Invitations
+					.SingleOrDefaultAsync(
+						x =>
+							x.TenantId == resolution.TenantId &&
+							x.RoleId == resolution.TargetRoleId &&
+							x.TargetUserId == staff.Id &&
+							!x.IsDeleted &&
+							x.RevokedAt == null &&
+							(
+								x.Status == InvitationStatusEnum.PendingDelivery ||
+								x.Status == InvitationStatusEnum.Sent
+							),
+						cancellationToken);
+
+			if (invitation is null)
+			{
+				return ResendStaffInvitationEmailResult.Failed(
+					ResendStaffInvitationEmailFailure.InvitationNotFound);
+			}
+
+			var temporaryPassword =
+				temporaryPasswordGenerator.Generate();
+
+			try
+			{
+				var resetToken =
+					await userManager.GeneratePasswordResetTokenAsync(
+						staff);
+
+				var resetResult =
+					await userManager.ResetPasswordAsync(
+						staff,
+						resetToken,
+						temporaryPassword);
+
+				if (!resetResult.Succeeded)
+				{
+					logger.LogWarning(
+						"Không thể reset mật khẩu tạm cho Staff {UserId}: {Errors}",
+						staff.Id,
+						string.Join(
+							"; ",
+							resetResult.Errors.Select(
+								x => x.Description)));
+
+					await transaction.RollbackAsync(
+						CancellationToken.None);
+
+					return ResendStaffInvitationEmailResult.Failed(
+						ResendStaffInvitationEmailFailure.PasswordResetFailed);
+				}
+
+				staff.FirstPasswordSetAt = null;
+				staff.UpdatedAt = now;
+
+				await dbcontext.SaveChangesAsync(
+					cancellationToken);
+
+				await transaction.CommitAsync(
+					cancellationToken);
+			}
+			catch (DbUpdateException exception)
+			{
+				logger.LogWarning(
+					exception,
+					"Không thể gửi lại email Staff do lỗi concurrency. " +
+					"TenantId={TenantId}, StaffId={StaffId}",
+					resolution.TenantId,
+					staff.Id);
+
+				await transaction.RollbackAsync(
+					CancellationToken.None);
+
+				return ResendStaffInvitationEmailResult.Failed(
+					ResendStaffInvitationEmailFailure.ConcurrencyConflict);
+			}
+			catch
+			{
+				await transaction.RollbackAsync(
+					CancellationToken.None);
+				throw;
+			}
+
+			var emailMessage =
+				new InvitationEmailMessage(
+					RecipientEmail: staff.Email!,
+					RecipientName: staff.FullName,
+					TenantName: tenant.LegalName,
+					TenantSlug: tenant.Slug,
+					RecipientType: InvitationRecipientType.Staff,
+
+					// Credentials-first không dùng token.
+					RawToken: string.Empty,
+
+					TokenExpiresAt: invitation.ExpiresAt,
+					TemporaryPassword: temporaryPassword);
+
+			await deliveryService.DeliverAsync(
+				invitation,
+				emailMessage,
+				CancellationToken.None);
+
+			return ResendStaffInvitationEmailResult.Success(
+				new ResendStaffInvitationEmailResponse(
+					invitation.Id,
+					staff.Id,
+					resolution.TenantId,
+					staff.Email!,
+					staff.FullName,
+					invitation.Status,
+					invitation.EmailSentAt,
+					invitation.EmailSendAttemptCount,
+					RequiresPasswordChange: true));
+		}
+
+		private static ManagerProfileFailure MapResolutionFailure(
+			CreateAccountInvitationFailure failure)
+		{
+			return failure switch
+			{
+				CreateAccountInvitationFailure.InvalidIdentity =>
+					ManagerProfileFailure.InvalidIdentity,
+
+				CreateAccountInvitationFailure.ActorNotAllowed =>
+					ManagerProfileFailure.ActorNotAllowed,
+
+				CreateAccountInvitationFailure.TenantNotFound =>
+					ManagerProfileFailure.TenantNotFound,
+
+				CreateAccountInvitationFailure.TenantUnavailable =>
+					ManagerProfileFailure.TenantUnavailable,
+
+				CreateAccountInvitationFailure.TargetRoleNotFound =>
+					ManagerProfileFailure.TargetRoleNotFound,
+
+				_ => ManagerProfileFailure.PersistenceFailure
+			};
+		}
+
+		private static ResendManagerInvitationEmailFailure 
+			MapResendResolutionFailure(
+		CreateAccountInvitationFailure failure)
+		{
+			return failure switch
+			{
+				CreateAccountInvitationFailure.InvalidIdentity =>
+					ResendManagerInvitationEmailFailure.InvalidIdentity,
+
+				CreateAccountInvitationFailure.ActorNotAllowed =>
+					ResendManagerInvitationEmailFailure.ActorNotAllowed,
+
+				CreateAccountInvitationFailure.TenantNotFound =>
+					ResendManagerInvitationEmailFailure.TenantNotFound,
+
+				CreateAccountInvitationFailure.TenantUnavailable =>
+					ResendManagerInvitationEmailFailure.TenantUnavailable,
+
+				CreateAccountInvitationFailure.TargetRoleNotFound =>
+					ResendManagerInvitationEmailFailure.TargetRoleNotFound,
+
+				_ =>
+					ResendManagerInvitationEmailFailure.PersistenceFailure
+			};
+		}
+
+		private static ResendStaffInvitationEmailFailure
+			MapStaffResendResolutionFailure(
+				CreateAccountInvitationFailure failure)
+		{
+			return failure switch
+			{
+				CreateAccountInvitationFailure.InvalidIdentity =>
+					ResendStaffInvitationEmailFailure.InvalidIdentity,
+
+				CreateAccountInvitationFailure.ActorNotAllowed =>
+					ResendStaffInvitationEmailFailure.ActorNotAllowed,
+
+				CreateAccountInvitationFailure.TenantNotFound =>
+					ResendStaffInvitationEmailFailure.TenantNotFound,
+
+				CreateAccountInvitationFailure.TenantUnavailable =>
+					ResendStaffInvitationEmailFailure.TenantUnavailable,
+
+				CreateAccountInvitationFailure.TargetRoleNotFound =>
+					ResendStaffInvitationEmailFailure.TargetRoleNotFound,
+
+				_ =>
+					ResendStaffInvitationEmailFailure.PersistenceFailure
+			};
 		}
 	}
 }

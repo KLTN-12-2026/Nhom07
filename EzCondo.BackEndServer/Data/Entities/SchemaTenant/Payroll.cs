@@ -19,6 +19,14 @@ public class Payroll : ISoftDeletableEntity, IAuditableEntity
 
 	public int Version { get; set; } = 1;
 
+	public Guid? SubmittedByManagerId { get; set; }
+
+	public DateTimeOffset? SubmittedAt { get; set; }
+
+	public Guid? ApprovedByOwnerId { get; set; }
+
+	public DateTimeOffset? ApprovedAt { get; set; }
+
 	public int DraftPublicationVersion { get; set; }
 
 	public DateOnly PayrollMonth { get; set; }

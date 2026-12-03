@@ -9,5 +9,9 @@
 		Task<IssueSubscriptionInvoiceResult> IssueAsync(
 			Guid invoiceId,
 			CancellationToken cancellationToken = default);
+
+		Task<UpdateSubscriptionInvoiceDraftResult> UpdateDraftAsync(
+			Guid invoiceId,
+			CancellationToken cancellationToken = default);
 	}
 }

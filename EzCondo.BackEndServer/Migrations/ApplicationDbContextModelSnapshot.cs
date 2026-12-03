@@ -48,7 +48,7 @@ namespace EzCondo.BackEndServer.Migrations
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "tenant", "service_kind_enum", new[] { "fixed_charge", "optional_facility" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "tenant", "service_status_enum", new[] { "active", "inactive" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "tenant", "tenant_invoice_status", new[] { "draft", "pending_approval", "approved", "rejected", "published", "paid", "unpaid" });
-            NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "tenant", "tenant_management_report_status_enum", new[] { "draft", "submitted" });
+            NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "tenant", "tenant_management_report_status_enum", new[] { "draft", "submitted", "approved" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "tenant", "utility_type_enum", new[] { "electricity", "water" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "tenant", "vehicle_type_enum", new[] { "bicycle", "motorbike", "car" });
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "citext");
@@ -2807,6 +2807,14 @@ namespace EzCondo.BackEndServer.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<DateTimeOffset?>("ApprovedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("approved_at");
+
+                    b.Property<Guid?>("ApprovedByOwnerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("approved_by_owner_id");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -2861,6 +2869,14 @@ namespace EzCondo.BackEndServer.Migrations
                         .HasColumnType("tenant.payroll_status_enum")
                         .HasColumnName("status");
 
+                    b.Property<DateTimeOffset?>("SubmittedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("submitted_at");
+
+                    b.Property<Guid?>("SubmittedByManagerId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("submitted_by_manager_id");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
@@ -2910,7 +2926,11 @@ namespace EzCondo.BackEndServer.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ApprovedByOwnerId");
+
                     b.HasIndex("CreatedBy");
+
+                    b.HasIndex("SubmittedByManagerId");
 
                     b.HasIndex("TenantId", "PayrollMonth")
                         .IsUnique()
@@ -3515,6 +3535,12 @@ namespace EzCondo.BackEndServer.Migrations
                     b.Property<int?>("ActualResidentCount")
                         .HasColumnType("integer");
 
+                    b.Property<DateTimeOffset?>("ApprovedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<Guid?>("ApprovedByOwnerId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("AsOf")
                         .HasColumnType("timestamptz");
 
@@ -3627,6 +3653,8 @@ namespace EzCondo.BackEndServer.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ApprovedByOwnerId");
 
                     b.HasIndex("CreatedByManagerId");
 
@@ -4564,11 +4592,21 @@ namespace EzCondo.BackEndServer.Migrations
 
             modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.Payroll", b =>
                 {
+                    b.HasOne("EzCondo.BackEndServer.Data.Entities.SchemaIdentity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ApprovedByOwnerId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("EzCondo.BackEndServer.Data.Entities.SchemaIdentity.User", "ManagerCreated")
                         .WithMany("Payrolls")
                         .HasForeignKey("CreatedBy")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
+
+                    b.HasOne("EzCondo.BackEndServer.Data.Entities.SchemaIdentity.User", null)
+                        .WithMany()
+                        .HasForeignKey("SubmittedByManagerId")
+                        .OnDelete(DeleteBehavior.NoAction);
 
                     b.HasOne("EzCondo.BackEndServer.Data.Entities.SchemaPlatform.Tenant", "Tenant")
                         .WithMany("Payrolls")
@@ -4794,6 +4832,11 @@ namespace EzCondo.BackEndServer.Migrations
 
             modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.TenantManagementReport", b =>
                 {
+                    b.HasOne("EzCondo.BackEndServer.Data.Entities.SchemaIdentity.User", "ApprovedByOwner")
+                        .WithMany()
+                        .HasForeignKey("ApprovedByOwnerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("EzCondo.BackEndServer.Data.Entities.SchemaIdentity.User", "CreatedByManager")
                         .WithMany()
                         .HasForeignKey("CreatedByManagerId")
@@ -4815,6 +4858,8 @@ namespace EzCondo.BackEndServer.Migrations
                         .WithMany()
                         .HasForeignKey("UpdatedByManagerId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ApprovedByOwner");
 
                     b.Navigation("CreatedByManager");
 
