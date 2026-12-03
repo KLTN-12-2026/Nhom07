@@ -10,11 +10,32 @@
 		public const string PlatformTenantInvitationCreate =
 			"Permission:platform.tenant_invitations.create";
 
+		public const string TenantManagementReportRead =
+			"Permission:tenant.reports.read";
+
 		public const string TenantManagerInvitationCreate =
 			"Permission:tenant.managers.invite";
 
+		public const string PlatformDashboardRead =
+			"Permission:platform.reports.read";
+
+		public const string TenantInformationRead =
+			"Permission:tenant.tenant_info.read";
+
+		public const string TenantPayrollApprove =
+			"Permission:tenant.payroll_batches.approve";
+
+		public const string TenantOperationsDashboardRead =
+			"Permission:tenant.operations_dashboard.read";
+
 		public const string TenantServiceRead =
 			"Permission:tenant.services.read";
+
+		public const string TenantManagementReportApprove =
+			"Permission:tenant.reports.approve";
+
+		public const string TenantPayrollRead =
+			"Permission:tenant.payroll_batches.read";
 
 		public const string TenantManagementReportSubmit =
 			"Permission:tenant.reports.submit";

@@ -199,7 +199,9 @@ namespace EzCondo.BackEndServer.Services.Authentication
 					user.FullName,
 					tenant.Id,
 					tenant.Slug,
-					roleCodes));
+					roleCodes,
+					RequiresPasswordChange:
+						user.FirstPasswordSetAt is null));
 		}
 
 		public async Task<LogoutResult> LogoutAllAsync(

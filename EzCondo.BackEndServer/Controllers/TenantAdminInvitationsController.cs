@@ -36,8 +36,7 @@ namespace EzCondo.BackEndServer.Controllers
 					"Dữ liệu lời mời không được để trống."));
 			}
 
-			var result = await invitationService.CreateAsync(
-				AccountInvitationOperation.PlatformToTenantAdmin,
+			var result = await invitationService.CreateTenantAdminAsync(
 				tenantId,
 				request,
 				cancellationToken);
