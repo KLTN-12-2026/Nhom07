@@ -32,7 +32,7 @@ namespace EzCondo.BackEndServer.Data.Entities.SchemaIdentity
 
 		public Guid? TenantId { get; set; }
 		public Tenant? Tenant { get; set; }
-
+		
 		public ICollection<Rule> Rules { get; set; } = new List<Rule>();
 		public ICollection<Complaint> ComplaintResident { get; set; } = new List<Complaint>();
 		public ICollection<Complaint> ComplaintStaff { get; set; } = new List<Complaint>();

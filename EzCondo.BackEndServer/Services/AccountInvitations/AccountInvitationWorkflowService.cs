@@ -8,10 +8,12 @@ using EzCondo.BackEndServer.Data.Entities.SchemaTenant;
 using EzCondo.BackEndServer.Data.Enums;
 using EzCondo.BackEndServer.Infrastructure.Email;
 using EzCondo.BackEndServer.Infrastructure.Invitations;
+using EzCondo.BackEndServer.Services.Invitations;
 using EzCondo.BackEndServer.Services.Staff;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using System.Data;
 
 namespace EzCondo.BackEndServer.Services.AccountInvitations
 {
@@ -26,11 +28,9 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 		ILogger<AccountInvitationWorkflowService> logger)
 		: IAccountInvitationWorkflowService
 	{
-		private static readonly TimeSpan InvitationLifeTime = TimeSpan.FromHours(48);
-
 		public async Task<CreateAccountInvitationResult> CreateTenantAdminAsync(
 			Guid tenantId,
-			CreateAccountInvitationRequest request,
+			CreateTenantAdminRequest request,
 			CancellationToken cancellationToken = default)
 		{
 			ArgumentNullException.ThrowIfNull(request);
@@ -74,21 +74,6 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 
 			if (string.IsNullOrWhiteSpace(email) ||
 				string.IsNullOrWhiteSpace(fullName))
-			{
-				return CreateAccountInvitationResult.Failed(
-					CreateAccountInvitationFailure.InvalidOperation);
-			}
-
-			if ((request.BankName is null) !=
-				(request.BankAccountNumber is null))
-			{
-				return CreateAccountInvitationResult.Failed(
-					CreateAccountInvitationFailure.InvalidOperation);
-			}
-
-			if (request.ApartmentId.HasValue ||
-				request.ContractId.HasValue ||
-				request.MonthlyBaseSalary.HasValue)
 			{
 				return CreateAccountInvitationResult.Failed(
 					CreateAccountInvitationFailure.InvalidOperation);
@@ -155,11 +140,24 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					CreateAccountInvitationFailure.InvalidIdentity);
 			}
 
+			var tenantAdminAlreadyExists =
+				await HasActiveTenantRoleAsync(
+					resolution.TenantId,
+					DbInitializer.TenantAdminRoleCode,
+					cancellationToken);
+
+			if (tenantAdminAlreadyExists)
+			{
+				return CreateAccountInvitationResult.Failed(
+					CreateAccountInvitationFailure.TargetUserAlreadyActive);
+			}
+
 			var activeInvitationExists = await dbcontext.Invitations
 				.AnyAsync(x =>
 					x.TenantId == resolution.TenantId &&
 					x.RoleId == resolution.TargetRoleId &&
 					!x.IsDeleted &&
+					x.RevokedAt == null &&
 					(
 						x.Status == InvitationStatusEnum.PendingDelivery ||
 						x.Status == InvitationStatusEnum.Sent
@@ -178,7 +176,19 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					CreateAccountInvitationFailure.ActiveInvitationAlreadyExists);
 			}
 
-			var targetUser = await userManager.FindByEmailAsync(email);
+			var temporaryPassword = temporaryPasswordGenerator.Generate();
+
+			var normalizedEmail =
+				userManager.NormalizeEmail(email);
+
+			var targetUser =
+				await dbcontext.Users
+					.SingleOrDefaultAsync(
+						x =>
+							x.TenantId == resolution.TenantId &&
+							x.NormalizedEmail == normalizedEmail &&
+							!x.IsDeleted,
+						cancellationToken);
 
 			if (targetUser is not null)
 			{
@@ -187,10 +197,11 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					!targetUser.IsDeleted &&
 					targetUser.Status == UserStatusEnum.Inviting &&
 					!await userManager.HasPasswordAsync(targetUser) &&
-					!await dbcontext.UserRoles.AnyAsync(x =>
-						x.UserId == targetUser.Id &&
-						x.RevokedAt == null,
-					cancellationToken);
+					!await dbcontext.UserRoles.AnyAsync(
+						x =>
+							x.UserId == targetUser.Id &&
+							x.RevokedAt == null,
+						cancellationToken);
 
 				if (!reusable)
 				{
@@ -198,66 +209,68 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 						CreateAccountInvitationFailure.EmailAlreadyAssigned);
 				}
 
-				var targetHasInvitation =
-					await dbcontext.Invitations
-						.AnyAsync(x =>
-							x.TargetUserId == targetUser.Id &&
-							!x.IsDeleted &&
-							(
-								x.Status == InvitationStatusEnum.PendingDelivery ||
-								x.Status == InvitationStatusEnum.Sent
-							),
-						cancellationToken);
-
-				if (targetHasInvitation)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ActiveInvitationAlreadyExists);
-				}
-
 				targetUser.FullName = fullName;
 				targetUser.CitizenId = citizenId;
 				targetUser.PhoneNumber = phoneNumber;
 				targetUser.DateOfBirth = request.DateOfBirth;
-				targetUser.EmployeementContract = request.EmploymentContract;
-				targetUser.BankName = request.BankName;
-				targetUser.BankAccountNumber = request.BankAccountNumber;
 
-				var updateResult = await userManager.UpdateAsync(targetUser);
+				targetUser.Status = UserStatusEnum.Active;
+				targetUser.EmailConfirmed = true;
+				targetUser.LockoutEnabled = true;
+				targetUser.FirstPasswordSetAt = null;
+
+				var addPasswordResult =
+					await userManager.AddPasswordAsync(
+						targetUser,
+						temporaryPassword);
+
+				if (!addPasswordResult.Succeeded)
+				{
+					return CreateAccountInvitationResult.Failed(
+						CreateAccountInvitationFailure.InvalidOperation);
+				}
+
+				var updateResult =
+					await userManager.UpdateAsync(targetUser);
 
 				if (!updateResult.Succeeded)
 				{
 					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.EmailAlreadyAssigned);
+						CreateAccountInvitationFailure.InvalidOperation);
 				}
 			}
 			else
 			{
+				var targetUserId = Guid.NewGuid();
+
 				targetUser = new User
 				{
-					Id = Guid.NewGuid(),
-					UserName = email,
+					Id = targetUserId,
+					UserName = BuildInternalUserName(
+						resolution.TenantId,
+						targetUserId),
 					Email = email,
 					FullName = fullName,
 					CitizenId = citizenId,
 					PhoneNumber = phoneNumber,
 					DateOfBirth = request.DateOfBirth,
-					EmployeementContract = request.EmploymentContract,
-					BankName = request.BankName,
-					BankAccountNumber = request.BankAccountNumber,
 					TenantId = resolution.TenantId,
-					Status = UserStatusEnum.Inviting,
-					EmailConfirmed = false,
+					Status = UserStatusEnum.Active,
+					EmailConfirmed = true,
 					LockoutEnabled = true,
+					FirstPasswordSetAt = null,
 					CreatedAt = now
 				};
 
-				var createResult = await userManager.CreateAsync(targetUser);
+				var createResult =
+					await userManager.CreateAsync(
+						targetUser,
+						temporaryPassword);
 
 				if (!createResult.Succeeded)
 				{
 					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.EmailAlreadyAssigned);
+						CreateAccountInvitationFailure.InvalidOperation);
 				}
 			}
 
@@ -286,18 +299,7 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					CreateAccountInvitationFailure.CitizenIdAlreadyAssigned);
 			}
 
-			if (resolution.TargetRoleCode ==
-					DbInitializer.TenantAdminRoleCode &&
-				await dbcontext.UserRoles.AnyAsync(
-					x =>
-						x.TenantId == resolution.TenantId &&
-						x.RoleId == resolution.TargetRoleId &&
-						x.RevokedAt == null,
-					cancellationToken))
-			{
-				return CreateAccountInvitationResult.Failed(
-					CreateAccountInvitationFailure.TargetUserAlreadyActive);
-			}
+			
 
 			var generatedToken = tokenService.Generate();
 
@@ -312,13 +314,28 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				TokenHash = generatedToken.Hash,
 				Status = InvitationStatusEnum.PendingDelivery,
 				CreatedAt = now,
-				ExpiresAt = now.Add(InvitationLifeTime),
+				ExpiresAt = DateTimeOffset.MaxValue
 			};
-
-			dbcontext.Invitations.Add(invitation);
 
 			try
 			{
+				dbcontext.Invitations.Add(invitation);
+
+				await dbcontext.SaveChangesAsync(cancellationToken);
+
+				dbcontext.UserRoles.Add(
+					new UserRole
+					{
+						Id = Guid.NewGuid(),
+						Scope = RoleScopeEnum.Tenant,
+						TenantId = resolution.TenantId,
+						UserId = targetUser.Id,
+						RoleId = resolution.TargetRoleId,
+						GrantedByUserId = resolution.ActorId,
+						GrantedAt = now,
+						RevokedAt = null
+					});
+
 				await dbcontext.SaveChangesAsync(cancellationToken);
 				await transaction.CommitAsync(cancellationToken);
 			}
@@ -337,14 +354,16 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					CreateAccountInvitationFailure.ConcurrencyConflict);
 			}
 
-			var emailMessage = new InvitationEmailMessage(
-				RecipientEmail: email,
-				RecipientName: targetUser.FullName,
-				TenantName: tenant.LegalName,
-				TenantSlug: tenant.Slug,
-				RecipientType: resolution.RecipientType,
-				RawToken: generatedToken.Value,
-				TokenExpiresAt: invitation.ExpiresAt);
+			var emailMessage =
+				new InvitationEmailMessage(
+					RecipientEmail: email,
+					RecipientName: targetUser.FullName,
+					TenantName: tenant.LegalName,
+					TenantSlug: tenant.Slug,
+					RecipientType: InvitationRecipientType.TenantAdmin,
+					RawToken: string.Empty,
+					TokenExpiresAt: DateTimeOffset.MaxValue,
+					TemporaryPassword: temporaryPassword);
 
 			await deliveryService.DeliverAsync(
 				invitation,
@@ -370,7 +389,7 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 
 		public async Task<CreateAccountInvitationResult> CreateResidentAsync(
 			Guid apartmentId,
-			CreateAccountInvitationRequest request,
+			CreateTenantResidentRequest request,
 			CancellationToken cancellationToken = default)
 		{
 			ArgumentNullException.ThrowIfNull(request);
@@ -380,19 +399,6 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 			{
 				return CreateAccountInvitationResult.Failed(
 					CreateAccountInvitationFailure.ResidentBindingRequired);
-			}
-
-			if (request.ApartmentId.HasValue &&
-				request.ApartmentId.Value != apartmentId)
-			{
-				return CreateAccountInvitationResult.Failed(
-					CreateAccountInvitationFailure.InvalidOperation);
-			}
-
-			if (request.MonthlyBaseSalary.HasValue)
-			{
-				return CreateAccountInvitationResult.Failed(
-					CreateAccountInvitationFailure.InvalidOperation);
 			}
 
 			var email = request.Email?.Trim().ToLowerInvariant();
@@ -408,13 +414,6 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 
 			if (string.IsNullOrWhiteSpace(email) ||
 				string.IsNullOrWhiteSpace(fullName))
-			{
-				return CreateAccountInvitationResult.Failed(
-					CreateAccountInvitationFailure.InvalidOperation);
-			}
-
-			if ((request.BankName is null) !=
-				(request.BankAccountNumber is null))
 			{
 				return CreateAccountInvitationResult.Failed(
 					CreateAccountInvitationFailure.InvalidOperation);
@@ -503,15 +502,18 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 
 			var activeApartmentInvitationExists =
 				await dbcontext.Invitations.AnyAsync(
-					x =>
-						x.TenantId == resolution.TenantId &&
-						x.ApartmentId == apartmentId &&
-						!x.IsDeleted &&
-						(
-							x.Status == InvitationStatusEnum.PendingDelivery ||
-							x.Status == InvitationStatusEnum.Sent
-						),
-					cancellationToken);
+				x =>
+					x.TenantId == resolution.TenantId &&
+					x.RoleId == resolution.TargetRoleId &&
+					x.ApartmentId == apartmentId &&
+					!x.IsDeleted &&
+					x.RevokedAt == null &&
+					x.ExpiresAt > now &&
+					(
+						x.Status == InvitationStatusEnum.PendingDelivery ||
+						x.Status == InvitationStatusEnum.Sent
+					),
+				cancellationToken);
 
 			if (activeApartmentInvitationExists)
 			{
@@ -557,8 +559,18 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					CreateAccountInvitationFailure.ContractAlreadyAssigned);
 			}
 
+			var temporaryPassword = temporaryPasswordGenerator.Generate();
+			
+			var normalizedEmail =
+				userManager.NormalizeEmail(email);
+
 			var targetUser =
-				await userManager.FindByEmailAsync(email);
+				await dbcontext.Users.SingleOrDefaultAsync(
+					x =>
+						x.TenantId == resolution.TenantId &&
+						x.NormalizedEmail == normalizedEmail &&
+						!x.IsDeleted,
+					cancellationToken);
 
 			if (targetUser is not null)
 			{
@@ -570,6 +582,8 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					!await dbcontext.UserRoles.AnyAsync(
 						x =>
 							x.UserId == targetUser.Id &&
+							x.Scope == RoleScopeEnum.Tenant &&
+							x.TenantId == resolution.TenantId &&
 							x.RevokedAt == null,
 						cancellationToken);
 
@@ -579,32 +593,25 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 						CreateAccountInvitationFailure.EmailAlreadyAssigned);
 				}
 
-				var targetHasInvitation =
-					await dbcontext.Invitations.AnyAsync(
-						x =>
-							x.TargetUserId == targetUser.Id &&
-							!x.IsDeleted &&
-							(
-								x.Status == InvitationStatusEnum.PendingDelivery ||
-								x.Status == InvitationStatusEnum.Sent
-							),
-						cancellationToken);
-
-				if (targetHasInvitation)
-				{
-					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.ActiveInvitationAlreadyExists);
-				}
-
 				targetUser.FullName = fullName;
 				targetUser.CitizenId = citizenId;
 				targetUser.PhoneNumber = phoneNumber;
 				targetUser.DateOfBirth = request.DateOfBirth;
-				targetUser.EmployeementContract =
-					request.EmploymentContract;
-				targetUser.BankName = request.BankName;
-				targetUser.BankAccountNumber =
-					request.BankAccountNumber;
+
+				targetUser.Status = UserStatusEnum.Active;
+				targetUser.EmailConfirmed = true;
+				targetUser.FirstPasswordSetAt = null;
+
+				var addPasswordResult =
+					await userManager.AddPasswordAsync(
+						targetUser,
+						temporaryPassword);
+
+				if (!addPasswordResult.Succeeded)
+				{
+					return CreateAccountInvitationResult.Failed(
+						CreateAccountInvitationFailure.InvalidOperation);
+				}
 
 				var updateResult =
 					await userManager.UpdateAsync(targetUser);
@@ -612,39 +619,41 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				if (!updateResult.Succeeded)
 				{
 					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.EmailAlreadyAssigned);
+						CreateAccountInvitationFailure.InvalidOperation);
 				}
 			}
 			else
 			{
+				var targetUserId = Guid.NewGuid();
+
 				targetUser = new User
 				{
-					Id = Guid.NewGuid(),
-					UserName = email,
+					Id = targetUserId,
+					UserName = BuildInternalUserName(
+						resolution.TenantId,
+						targetUserId),
 					Email = email,
 					FullName = fullName,
 					CitizenId = citizenId,
 					PhoneNumber = phoneNumber,
 					DateOfBirth = request.DateOfBirth,
-					EmployeementContract =
-						request.EmploymentContract,
-					BankName = request.BankName,
-					BankAccountNumber =
-						request.BankAccountNumber,
 					TenantId = resolution.TenantId,
-					Status = UserStatusEnum.Inviting,
-					EmailConfirmed = false,
+					Status = UserStatusEnum.Active,
+					EmailConfirmed = true,
+					FirstPasswordSetAt = null,
 					LockoutEnabled = true,
 					CreatedAt = now
 				};
 
 				var createResult =
-					await userManager.CreateAsync(targetUser);
+					await userManager.CreateAsync(
+						targetUser,
+						temporaryPassword);
 
 				if (!createResult.Succeeded)
 				{
 					return CreateAccountInvitationResult.Failed(
-						CreateAccountInvitationFailure.EmailAlreadyAssigned);
+						CreateAccountInvitationFailure.InvalidOperation);
 				}
 			}
 
@@ -673,6 +682,22 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					CreateAccountInvitationFailure.CitizenIdAlreadyAssigned);
 			}
 
+			contract.ResidentId = targetUser.Id;
+			apartment.ApartmentRenter = targetUser.Id;
+
+			dbcontext.UserRoles.Add(
+				new UserRole
+				{
+					Id = Guid.NewGuid(),
+					Scope = RoleScopeEnum.Tenant,
+					TenantId = resolution.TenantId,
+					UserId = targetUser.Id,
+					RoleId = resolution.TargetRoleId,
+					GrantedByUserId = resolution.ActorId,
+					GrantedAt = now,
+					RevokedAt = null
+				});
+
 			var generatedToken = tokenService.Generate();
 
 			var invitation = new Invitation
@@ -686,7 +711,7 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				TokenHash = generatedToken.Hash,
 				Status = InvitationStatusEnum.PendingDelivery,
 				CreatedAt = now,
-				ExpiresAt = now.Add(InvitationLifeTime),
+				ExpiresAt = DateTimeOffset.MaxValue,
 				ApartmentId = apartmentId,
 				ContractId = contract.Id
 			};
@@ -715,8 +740,9 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				TenantName: tenant.LegalName,
 				TenantSlug: tenant.Slug,
 				RecipientType: InvitationRecipientType.Resident,
-				RawToken: generatedToken.Value,
-				TokenExpiresAt: invitation.ExpiresAt);
+				RawToken: string.Empty,
+				TokenExpiresAt: DateTimeOffset.MaxValue,
+				TemporaryPassword: temporaryPassword);
 
 			await deliveryService.DeliverAsync(
 				invitation,
@@ -831,16 +857,9 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 			}
 
 			var managerExists =
-				await dbcontext.UserRoles.AnyAsync(
-					x =>
-						x.TenantId == resolution.TenantId &&
-						x.Scope == RoleScopeEnum.Tenant &&
-						x.RevokedAt == null &&
-						x.Role.Scope == RoleScopeEnum.Tenant &&
-						x.Role.TenantId == resolution.TenantId &&
-						x.Role.Code == DbInitializer.ManagerRoleCode &&
-						!x.Role.IsDeleted &&
-						!x.User.IsDeleted,
+				await HasActiveTenantRoleAsync(
+					resolution.TenantId,
+					DbInitializer.ManagerRoleCode,
 					cancellationToken);
 
 			if (managerExists)
@@ -867,8 +886,16 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					ManagerProfileFailure.ActiveInvitationAlreadyExists);
 			}
 
+			var normalizedEmail =
+				userManager.NormalizeEmail(email);
+
 			var existingUser =
-				await userManager.FindByEmailAsync(email);
+				await dbcontext.Users.SingleOrDefaultAsync(
+					x =>
+						x.TenantId == resolution.TenantId &&
+						x.NormalizedEmail == normalizedEmail &&
+						!x.IsDeleted,
+					cancellationToken);
 
 			if (existingUser is not null)
 			{
@@ -902,10 +929,14 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 			var temporaryPassword =
 				temporaryPasswordGenerator.Generate();
 
+			var managerId = Guid.NewGuid();
+
 			var manager = new User
 			{
-				Id = Guid.NewGuid(),
-				UserName = email,
+				Id = managerId,
+				UserName = BuildInternalUserName(
+					resolution.TenantId,
+					managerId),
 				Email = email,
 				FullName = fullName,
 				PhoneNumber = phoneNumber,
@@ -1004,7 +1035,8 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					TenantName: tenant.LegalName,
 					TenantSlug: tenant.Slug,
 					RecipientType: InvitationRecipientType.Manager,
-					RawToken: generatedToken.Value,
+					RawToken: string.Empty,
+
 					TokenExpiresAt: DateTimeOffset.MaxValue,
 					TemporaryPassword: temporaryPassword);
 
@@ -1388,8 +1420,16 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 					StaffProfileFailure.ActiveInvitationAlreadyExists);
 			}
 
+			var normalizedEmail =
+				userManager.NormalizeEmail(email);
+
 			var existingUser =
-				await userManager.FindByEmailAsync(email);
+				await dbcontext.Users.SingleOrDefaultAsync(
+					x =>
+						x.TenantId == resolution.TenantId &&
+						x.NormalizedEmail == normalizedEmail &&
+						!x.IsDeleted,
+					cancellationToken);
 
 			if (existingUser is not null)
 			{
@@ -1423,10 +1463,14 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 			var temporaryPassword =
 				temporaryPasswordGenerator.Generate();
 
+			var targetUserId = Guid.NewGuid();
+
 			var staff = new User
 			{
-				Id = Guid.NewGuid(),
-				UserName = email,
+				Id = targetUserId,
+				UserName = BuildInternalUserName(
+					resolution.TenantId,
+					targetUserId),
 				Email = email,
 				FullName = fullName,
 				PhoneNumber = phoneNumber,
@@ -1812,6 +1856,39 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 				_ =>
 					ResendManagerInvitationEmailFailure.PersistenceFailure
 			};
+		}
+
+		private Task<bool> HasActiveTenantRoleAsync(
+			Guid tenantId,
+			string roleCode,
+			CancellationToken cancellationToken)
+		{
+			return dbcontext.UserRoles
+				.AsNoTracking()
+				.AnyAsync(
+					x =>
+						x.Scope == RoleScopeEnum.Tenant &&
+						x.TenantId == tenantId &&
+						x.RevokedAt == null &&
+						x.Role.Scope == RoleScopeEnum.Tenant &&
+						x.Role.TenantId == tenantId &&
+						x.Role.Code == roleCode &&
+						!x.Role.IsDeleted &&
+						x.User.TenantId == tenantId &&
+						!x.User.IsDeleted &&
+						x.User.Status == UserStatusEnum.Active,
+					cancellationToken);
+		}
+
+		private static string BuildInternalUserName(
+			Guid? tenantId,
+			Guid userId)
+		{
+			var scope = tenantId.HasValue
+				? $"tenant-{tenantId.Value:N}"
+				: "platform";
+
+			return $"{scope}-{userId:N}";
 		}
 
 		private static ResendStaffInvitationEmailFailure
