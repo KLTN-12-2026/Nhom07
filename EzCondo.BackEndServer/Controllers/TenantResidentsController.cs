@@ -25,7 +25,7 @@ namespace EzCondo.BackEndServer.Controllers
 		[ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
 		public async Task<ActionResult<AccountInvitationResponse>> Create(
 			Guid apartmentId,
-			[FromBody] CreateAccountInvitationRequest request,
+			[FromBody] CreateTenantResidentRequest request,
 			CancellationToken cancellationToken)
 		{
 			var result = await invitationService.CreateResidentAsync(

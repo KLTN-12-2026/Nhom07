@@ -8,12 +8,12 @@ namespace EzCondo.BackEndServer.Services.AccountInvitations
 	{
 		Task<CreateAccountInvitationResult> CreateTenantAdminAsync(
 			Guid tenantId,
-			CreateAccountInvitationRequest request,
+			CreateTenantAdminRequest request,
 			CancellationToken cancellationToken = default);
 
 		Task<CreateAccountInvitationResult> CreateResidentAsync(
 			Guid apartmentId,
-			CreateAccountInvitationRequest request,
+			CreateTenantResidentRequest request,
 			CancellationToken cancellationToken = default);
 
 		Task<ManagerProfileResult> CreateManagerAsync(

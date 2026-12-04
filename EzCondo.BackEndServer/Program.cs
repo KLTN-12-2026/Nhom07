@@ -73,7 +73,7 @@ builder.Services.AddCors(options =>
 builder.Services
 	.AddIdentityCore<User>(options =>
 	{
-		options.User.RequireUniqueEmail = true;
+		options.User.RequireUniqueEmail = false;
 		//Mật khẩu: tối thiểu 12 kí tự, ít nhất 1 chữ in hoa, 1 chữ thường, 1 kí tự đặc biệt.
 		options.Password.RequiredLength = 12;
 		options.Password.RequireUppercase = true;
@@ -283,9 +283,9 @@ builder.Services.AddSingleton<
 	ITenantBackgroundJobCoordinator,
 	TenantBackgroundJobCoordinator>();
 
-builder.Services.AddSingleton<
+builder.Services.AddScoped<
 	ISubscriptionExpiryNoticeSender,
-	MailkitSubscriptionExpiryNoticeSender>();
+	BrevoSubscriptionExpiryNoticeSender>();
 
 builder.Services.AddScoped<
 	ISubscriptionLifecycleProcessor,
@@ -308,31 +308,31 @@ builder.Services.AddScoped<
 //Đăng ký JwtTokenService
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 
-//Đăng ký mailkit
+// Đăng ký Brevo HTTP API
 builder.Services
-	.AddOptions<SmtpOptions>()
+	.AddOptions<BrevoOptions>()
 	.Bind(
-		builder.Configuration
-		.GetSection(SmtpOptions.SectionName))
+		builder.Configuration.GetSection(
+			BrevoOptions.SectionName))
 	.Validate(
-		x => !string.IsNullOrWhiteSpace(x.Host),
-		"Email:Smtp:Host không được để trống.")
+		x => Uri.TryCreate(
+			x.Endpoint,
+			UriKind.Absolute,
+			out var endpoint) &&
+			endpoint.Scheme == Uri.UriSchemeHttps,
+		"Email:Brevo:Endpoint phải là URL HTTPS hợp lệ.")
 	.Validate(
-		x => x.Port is > 0 and <= 65535,
-		"Email:Smtp:Port không hợp lệ.")
-	.Validate(
-		x => !string.IsNullOrWhiteSpace(x.Username),
-		"Email:Smtp:Username không được để trống.")
-	.Validate(
-		x => !string.IsNullOrWhiteSpace(x.AppPassword),
-		"Email:Smtp:AppPassword không được để trống.")
+		x => !string.IsNullOrWhiteSpace(x.ApiKey),
+		"Email:Brevo:ApiKey không được để trống.")
 	.Validate(
 		x => !string.IsNullOrWhiteSpace(x.FromAddress),
-		"Email:Smtp:FromAddress không được để trống.")
+		"Email:Brevo:FromAddress không được để trống.")
 	.Validate(
 		x => !string.IsNullOrWhiteSpace(x.FromName),
-		"Email:Smtp:FromName không được để trống.")
+		"Email:Brevo:FromName không được để trống.")
 	.ValidateOnStart();
+
+builder.Services.AddHttpClient<BrevoEmailClient>();
 
 //Đăng ký invitation link options
 builder.Services
@@ -356,10 +356,10 @@ builder.Services
 		"Invitations:AcceptPath không được để trống.")
 	.ValidateOnStart();
 
-//Đăng ký sender
-builder.Services.AddSingleton<
+// Đăng ký sender invitation qua Brevo HTTP API
+builder.Services.AddScoped<
 	IInvitationEmailSender,
-	MailKitInvitationEmailSender>();
+	BrevoInvitationEmailSender>();
 
 //Đăng ký AuthService
 builder.Services.AddScoped<IAuthService, AuthService>();

@@ -227,8 +227,12 @@ namespace EzCondo.BackEndServer.Data
 
 			foreach(var roleSeed in TenantRoleSeeds)
 			{
-				if (existingRoles.ContainsKey(roleSeed.Code))
+				if (existingRoles.TryGetValue(roleSeed.Code, out var existingRole))
 				{
+					existingRole.Name = roleSeed.Name;
+					existingRole.IsSystem = true;
+					existingRole.IsDeleted = false;
+
 					continue;
 				}
 

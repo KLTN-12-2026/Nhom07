@@ -218,8 +218,8 @@ namespace EzCondo.BackEndServer.Migrations
 
                     b.HasIndex("NormalizedEmail")
                         .IsUnique()
-                        .HasDatabaseName("ux_users_normalized_email")
-                        .HasFilter("normalized_email IS NOT NULL");
+                        .HasDatabaseName("ux_users_platform_normalized_email")
+                        .HasFilter("tenant_id IS NULL AND normalized_email IS NOT NULL");
 
                     b.HasIndex("NormalizedUserName")
                         .IsUnique()
@@ -233,6 +233,11 @@ namespace EzCondo.BackEndServer.Migrations
                     b.HasIndex("TenantId")
                         .HasDatabaseName("ix_users_tenant")
                         .HasFilter("tenant_id IS NOT NULL");
+
+                    b.HasIndex("TenantId", "NormalizedEmail")
+                        .IsUnique()
+                        .HasDatabaseName("ux_users_tenant_normalized_email")
+                        .HasFilter("tenant_id IS NOT NULL AND normalized_email IS NOT NULL");
 
                     b.HasIndex("TenantId", "Status", "StaffStatus")
                         .HasDatabaseName("ix_users_tenant_staff_status")

@@ -98,7 +98,7 @@ namespace EzCondo.BackEndServer.Controllers
 			};
 		}
 
-		[HttpPost("{invoiceId:guid}/reopen-draft")]
+		[HttpPost("{invoiceId:guid}/update-draft")]
 		[ProducesResponseType<UpdateSubscriptionInvoiceDraftResponse>(
 			StatusCodes.Status200OK)]
 		[ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
