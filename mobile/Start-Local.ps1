@@ -5,13 +5,15 @@ $apiProject = Join-Path $PSScriptRoot '../EzCondo.BackEndServer'
 $appProject = Join-Path $PSScriptRoot 'EzCondo.Mobile'
 $localPath = Join-Path $PSScriptRoot '.local'
 $adb = Join-Path ${env:ProgramFiles(x86)} 'Android\android-sdk\platform-tools\adb.exe'
-$environmentNames = @('ASPNETCORE_ENVIRONMENT', 'ASPNETCORE_URLS', 'EZCONDO_MOBILE_LOCAL')
+$environmentNames = @('ASPNETCORE_ENVIRONMENT', 'ASPNETCORE_URLS', 'EZCONDO_MOBILE_LOCAL', 'EnableProjectDataOnBuild')
 $previousEnvironment = @{}
 foreach ($name in $environmentNames) { $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 try {
     $env:ASPNETCORE_ENVIRONMENT = 'Development'
     $env:ASPNETCORE_URLS = 'http://127.0.0.1:5275'
     $env:EZCONDO_MOBILE_LOCAL = '1'
+    # VS Code can inject .NET 10 ProjectData tasks into this .NET 9 command-line build.
+    $env:EnableProjectDataOnBuild = 'false'
     & (Join-Path $PSScriptRoot 'Initialize-Postgres.ps1')
     $healthy = $false
     try {
