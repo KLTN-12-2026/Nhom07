@@ -1657,6 +1657,29 @@ namespace EzCondo.BackEndServer.Migrations
                         });
                 });
 
+            modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaSecurity.MobileSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("mobile_sessions", "security");
+                });
+
             modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaSecurity.Permission", b =>
                 {
                     b.Property<RoleScopeEnum>("Scope")
@@ -2254,6 +2277,10 @@ namespace EzCondo.BackEndServer.Migrations
                         .HasColumnType("character varying(80)")
                         .HasColumnName("contract_no");
 
+                    b.Property<string>("ContractUrl")
+                        .HasColumnType("text")
+                        .HasColumnName("contract_url");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -2332,7 +2359,7 @@ namespace EzCondo.BackEndServer.Migrations
 
                     b.ToTable("contracts", "tenant", t =>
                         {
-                            t.HasCheckConstraint("ck_contracts_file_size_positive", "file_size_bytes > 0");
+                            t.HasCheckConstraint("ck_contracts_file_size_positive", "file_size_bytes > 0 OR (file_size_bytes = 0 AND storage_key = '')");
 
                             t.HasCheckConstraint("ck_contracts_period", "ends_at > starts_at");
                         });
@@ -2397,6 +2424,12 @@ namespace EzCondo.BackEndServer.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("is_deleted");
 
+                    b.Property<bool>("IsMobileResidentInvitation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_mobile_resident_invitation");
+
                     b.Property<DateTimeOffset?>("LastEmailAttemptAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("last_email_attempt_at");
@@ -2452,6 +2485,11 @@ namespace EzCondo.BackEndServer.Migrations
                         .IsUnique()
                         .HasDatabaseName("ux_invitations_active_tenant_contract")
                         .HasFilter("contract_id IS NOT NULL AND status IN ('pending_delivery', 'sent') AND is_deleted = false");
+
+                    b.HasIndex("TenantId", "Email", "RoleId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_invitations_active_mobile_resident")
+                        .HasFilter("status IN ('pending_delivery', 'sent') AND is_deleted = false AND is_mobile_resident_invitation = true");
 
                     b.HasIndex("TenantId", "Email", "TokenHash")
                         .IsUnique();
@@ -3525,6 +3563,39 @@ namespace EzCondo.BackEndServer.Migrations
                         });
                 });
 
+            modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.StaffWorkDay", b =>
+                {
+                    b.Property<Guid>("StaffTimeSheetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("staff_time_sheet_id");
+
+                    b.Property<DateOnly>("WorkDate")
+                        .HasColumnType("date")
+                        .HasColumnName("work_date");
+
+                    b.Property<decimal>("PaidLeaveDays")
+                        .HasPrecision(3, 2)
+                        .HasColumnType("numeric(3,2)")
+                        .HasColumnName("paid_leave_days");
+
+                    b.Property<decimal>("UnpaidLeaveDays")
+                        .HasPrecision(3, 2)
+                        .HasColumnType("numeric(3,2)")
+                        .HasColumnName("unpaid_leave_days");
+
+                    b.Property<decimal>("WorkedDays")
+                        .HasPrecision(3, 2)
+                        .HasColumnType("numeric(3,2)")
+                        .HasColumnName("worked_days");
+
+                    b.HasKey("StaffTimeSheetId", "WorkDate");
+
+                    b.ToTable("staff_work_days", "tenant", t =>
+                        t.HasCheckConstraint("ck_staff_work_days_fractions",
+                            "worked_days >= 0 AND paid_leave_days >= 0 AND unpaid_leave_days >= 0 " +
+                            "AND worked_days + paid_leave_days + unpaid_leave_days <= 1"));
+                });
+
             modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.TenantManagementReport", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4117,6 +4188,15 @@ namespace EzCondo.BackEndServer.Migrations
                         .WithMany()
                         .HasForeignKey("SuspensionRequestedByAdminId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaSecurity.MobileSession", b =>
+                {
+                    b.HasOne("EzCondo.BackEndServer.Data.Entities.SchemaIdentity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaSecurity.Role", b =>
@@ -4833,6 +4913,15 @@ namespace EzCondo.BackEndServer.Migrations
                     b.Navigation("Staff");
 
                     b.Navigation("Tenant");
+                });
+
+            modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.StaffWorkDay", b =>
+                {
+                    b.HasOne("EzCondo.BackEndServer.Data.Entities.SchemaTenant.StaffTimeSheet", null)
+                        .WithMany()
+                        .HasForeignKey("StaffTimeSheetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.TenantManagementReport", b =>

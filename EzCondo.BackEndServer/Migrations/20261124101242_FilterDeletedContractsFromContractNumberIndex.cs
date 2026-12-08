@@ -21,11 +21,6 @@ namespace EzCondo.BackEndServer.Migrations
                 schema: "tenant",
                 table: "contracts");
 
-            migrationBuilder.DropColumn(
-                name: "contract_url",
-                schema: "tenant",
-                table: "contracts");
-
             migrationBuilder.AddColumn<string>(
                 name: "content_type",
                 schema: "tenant",
@@ -101,7 +96,7 @@ namespace EzCondo.BackEndServer.Migrations
                 name: "ck_contracts_file_size_positive",
                 schema: "tenant",
                 table: "contracts",
-                sql: "file_size_bytes > 0");
+                sql: "file_size_bytes > 0 OR (file_size_bytes = 0 AND storage_key = '')");
 
             migrationBuilder.AddForeignKey(
                 name: "FK_contracts_users_resident_id",
@@ -170,13 +165,6 @@ namespace EzCondo.BackEndServer.Migrations
                 name: "storage_key",
                 schema: "tenant",
                 table: "contracts");
-
-            migrationBuilder.AddColumn<string>(
-                name: "contract_url",
-                schema: "tenant",
-                table: "contracts",
-                type: "text",
-                nullable: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_contracts_tenant_id_apartment_id",

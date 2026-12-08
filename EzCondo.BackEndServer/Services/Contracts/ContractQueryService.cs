@@ -213,6 +213,12 @@ namespace EzCondo.BackEndServer.Services.Contracts
 					GetContractContentFailure.ContractNotFound);
 			}
 
+			if (contract.FileSizeBytes == 0 && contract.StorageKey.Length == 0)
+			{
+				return GetContractContentResult.Failed(
+					GetContractContentFailure.FileMissing);
+			}
+
 			if (!IsAllowedContentType(contract.ContentType))
 			{
 				logger.LogError(

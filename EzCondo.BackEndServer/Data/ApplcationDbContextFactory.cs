@@ -38,6 +38,7 @@ namespace EzCondo.BackEndServer.Data
 			dataSourceBuilder.MapEnum<PayrollDisbursementItemStatus>("tenant.payroll_disbursement_item_status");
 			dataSourceBuilder.MapEnum<PayrollDisbursementStatus>("tenant.payroll_disbursement_status");
 			dataSourceBuilder.MapEnum<PayrollStatusEnum>("tenant.payroll_status_enum");
+			dataSourceBuilder.MapEnum<PayrollDetailStatusEnum>("tenant.payroll_detail_status_enum");
 			dataSourceBuilder.MapEnum<TenantInvoiceStatus>("tenant.tenant_invoice_status");
 			dataSourceBuilder.MapEnum<UtilityTypeEnum>("tenant.utility_type_enum");
 			dataSourceBuilder.MapEnum<VehicleTypeEnum>("tenant.vehicle_type_enum");

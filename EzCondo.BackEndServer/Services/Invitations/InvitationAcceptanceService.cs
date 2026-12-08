@@ -234,7 +234,7 @@ namespace EzCondo.BackEndServer.Services.Invitations
 			Apartment? residentApartment = null;
 			Contract? residentContract = null;
 
-			if(role.Code == DbInitializer.ResidentRoleCode)
+			if (role.Code == DbInitializer.ResidentRoleCode && !invitation.IsMobileResidentInvitation)
 			{
 				if(!invitation.ApartmentId.HasValue ||
 					!invitation.ContractId.HasValue)
@@ -295,10 +295,10 @@ namespace EzCondo.BackEndServer.Services.Invitations
 						x => x.Description));
 			}
 
-			if(role.Code == DbInitializer.ResidentRoleCode)
+			if (residentContract is not null && residentApartment is not null)
 			{
-				residentContract!.ResidentId = targetUser.Id;
-				residentApartment!.ApartmentRenter = targetUser.Id;
+				residentContract.ResidentId = targetUser.Id;
+				residentApartment.ApartmentRenter = targetUser.Id;
 			}
 
 			targetUser.Status = UserStatusEnum.Active;

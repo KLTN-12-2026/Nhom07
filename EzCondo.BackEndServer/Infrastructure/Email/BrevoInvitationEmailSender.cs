@@ -28,8 +28,10 @@ public sealed class BrevoInvitationEmailSender(
 		InvitationEmailMessage email)
 	{
 		var roleDisplayName = GetRoleDisplayName(email.RecipientType);
-		var requiresMobileApp = RequiresMobileApp(email.RecipientType);
-		var acceptUrl = BuildAcceptUrl(email.RawToken);
+		var requiresMobileApp = RequiresMobileApp(email.RecipientType) && email.AcceptanceUrl is null;
+		var acceptUrl = email.AcceptanceUrl is { } url
+			? $"{url.AbsoluteUri}#token={Uri.EscapeDataString(email.RawToken)}"
+			: BuildAcceptUrl(email.RawToken);
 		var expiresAt = email.TokenExpiresAt
 			.ToOffset(TimeSpan.FromHours(7));
 		var expiresAtText =

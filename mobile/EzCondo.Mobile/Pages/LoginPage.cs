@@ -1,40 +1,43 @@
-using EzCondo.Mobile.Contracts;
-
 namespace EzCondo.Mobile.Pages;
 
-public sealed class LoginPage : DataPage
+public sealed class LoginPage : ContentPage
 {
-    public LoginPage() : base("EzCondo") { NavigationPage.SetHasNavigationBar(this, false); }
-    protected override async Task Load()
+    public LoginPage(string? prefilledEmail = null)
     {
-        Body.Clear();
-        Body.Add(new BoxView { HeightRequest = 24, Color = Colors.Transparent });
-        Body.Add(Ui.Text("EzCondo", 36, Ui.Teal, true));
-        Body.Add(Ui.Text("Kết nối cuộc sống\ntại chung cư của bạn", 26, bold: true));
-        Body.Add(Ui.Text("Cư dân & nhân viên", 16, Ui.Muted));
-        Body.Add(Ui.Card(Ui.Text("BẢN LOCAL · TÀI KHOẢN DEMO", 12, Ui.Teal, true),
-            Ui.Text("Chọn tài khoản có sẵn để trải nghiệm dữ liệu chung cư. Phiên demo chỉ dùng khi chạy local.", 14, Ui.Muted)));
-        var url = Ui.Entry("Địa chỉ API", 250);
-        url.Text = App.Api.BaseUrl;
-        url.Keyboard = Keyboard.Url;
-        Body.Add(Ui.Field("Máy chủ API", url));
-        Body.Add(Ui.Action("Kết nối máy chủ", async () => { App.Api.Configure(url.Text ?? ""); await Reload(); }, true));
-        try
+        BackgroundColor = Ui.Background;
+        NavigationPage.SetHasNavigationBar(this, false);
+
+        var email = Ui.Entry("ten@email.com", 254);
+        email.Text = prefilledEmail;
+        email.Keyboard = Keyboard.Email;
+        email.ReturnType = ReturnType.Next;
+        var passwordField = Ui.PasswordField("Mật khẩu", "Nhập mật khẩu", out var password, 256);
+        email.Completed += (_, _) => password.Focus();
+
+        var signIn = Ui.Action("Đăng nhập", async () =>
         {
-            var accounts = await App.Api.Get<List<Account>>("demo-accounts");
-            if (accounts.Count == 0) { Body.Add(Ui.Text("Chưa có tài khoản cư dân hoặc nhân viên hợp lệ.")); return; }
-            var picker = Ui.Picker("Chọn tài khoản", accounts.Select(a => $"{a.Name} · {(a.Role == "resident" ? "Cư dân" : "Nhân viên")}"));
-            Body.Add(Ui.Field("Tài khoản", picker));
-            Body.Add(Ui.Action("Đăng nhập demo", async () =>
-            {
-                App.Api.Configure(url.Text ?? "");
-                await App.Api.SignIn(accounts[picker.SelectedIndex].Id);
-                App.ShowHome();
-            }));
-        }
-        catch (Exception error)
-        {
-            Body.Add(Ui.Card(Ui.Text(error.Message, color: Color.FromArgb("#AD4736")), Ui.Action("Thử lại", Reload)));
-        }
+            var address = Ui.Required(email.Text, 3, "Email");
+            var enteredPassword = password.Text;
+            if (string.IsNullOrEmpty(enteredPassword))
+                throw new InvalidOperationException("Vui lòng nhập mật khẩu.");
+
+            await App.Api.GetServerInfo();
+            await App.Api.SignIn(address, enteredPassword);
+            password.Text = "";
+            App.ShowHome();
+        });
+
+        var form = Ui.Card(Ui.Text("Đăng nhập", 24, bold: true),
+            Ui.Field("Email", email), passwordField, signIn);
+        var invitation = Ui.Action("Kích hoạt tài khoản từ lời mời",
+            () => Navigation.PushAsync(new ActivateInvitationPage()), true);
+        var brand = Ui.Hero(Ui.IconBadge("\ue7f1", Colors.White, Ui.Primary),
+            Ui.Text("EzCondo", 32, Colors.White, true),
+            Ui.Text("Kết nối với chung cư của bạn", 15, Ui.BlueLight));
+        var body = Ui.Stack(brand, form, invitation);
+        body.Spacing = 20;
+        body.Padding = new Thickness(20, 28, 20, 24);
+        body.MaximumWidthRequest = 480;
+        Content = new ScrollView { Content = body };
     }
 }

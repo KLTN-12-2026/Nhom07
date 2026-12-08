@@ -8,4 +8,5 @@ public sealed record InvitationEmailMessage(
 	InvitationRecipientType RecipientType,
 	string RawToken,
 	DateTimeOffset TokenExpiresAt,
-	string? TemporaryPassword = null);
+	string? TemporaryPassword = null,
+	Uri? AcceptanceUrl = null);

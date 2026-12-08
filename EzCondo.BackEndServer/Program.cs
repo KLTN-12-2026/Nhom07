@@ -35,6 +35,7 @@ using EzCondo.BackEndServer.Services.TenantInvoices;
 using EzCondo.BackEndServer.Services.TenantOperationsDashboard;
 using EzCondo.BackEndServer.Services.TenantProfiles;
 using EzCondo.BackEndServer.Services.Tenants;
+using EzCondo.BackEndServer.Mobile;
 using EzCondo.BackEndServer.Services.TenantServices;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -47,6 +48,13 @@ using Npgsql;
 using PayOS;
 
 var builder = WebApplication.CreateBuilder(args);
+var mobileLocal = Environment.GetEnvironmentVariable("EZCONDO_MOBILE_LOCAL") == "1";
+if (mobileLocal)
+{
+	var local = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "../mobile/.local"));
+	builder.Configuration.AddJsonFile(Path.Combine(local, "shared-backend.json"), optional: false);
+	await MobileLocalDatabase.StartAsync(local);
+}
 
 // Add services to the container.
 
@@ -109,7 +117,7 @@ builder.Services
 	.ValidateOnStart();
 
 // Đăng ký cấu hình tích hợp PayOS
-builder.Services
+var payOSOptions = builder.Services
 	.AddOptions<PayOSIntegrationOptions>()
 	.Bind(
 		builder.Configuration.GetSection(
@@ -158,8 +166,8 @@ builder.Services
 		"PayOS:TimeoutSeconds phải từ 5 đến 60 giây.")
 	.Validate(
 		x => x.MaxRetries is >= 0 and <= 3,
-		"PayOS:MaxRetries phải từ 0 đến 3.")
-	.ValidateOnStart();
+		"PayOS:MaxRetries phải từ 0 đến 3.");
+if (!mobileLocal) payOSOptions.ValidateOnStart();
 
 
 // Đăng ký PayOS SDK client
@@ -224,7 +232,7 @@ builder.Services.AddScoped<
 var invitationExpiryEnabled = builder.Configuration.GetValue<bool>(
 	$"{InvitationExpiryOptions.SectionName}:Enabled");
 
-if (invitationExpiryEnabled)
+if (!mobileLocal && invitationExpiryEnabled)
 {
 	builder.Services.AddHostedService<
 		InvitationExpiryWorker>();
@@ -295,7 +303,7 @@ builder.Services.AddScoped<
 var lifecycleEnabled = builder.Configuration.GetValue<bool>(
 	$"{SubscriptionLifecycleOptions.SectionName}:Enabled");
 
-if (lifecycleEnabled)
+if (!mobileLocal && lifecycleEnabled)
 {
 	builder.Services.AddHostedService<SubscriptionLifecycleWorker>();
 }
@@ -309,7 +317,7 @@ builder.Services.AddScoped<
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 
 // Đăng ký Brevo HTTP API
-builder.Services
+var brevoOptions = builder.Services
 	.AddOptions<BrevoOptions>()
 	.Bind(
 		builder.Configuration.GetSection(
@@ -329,8 +337,8 @@ builder.Services
 		"Email:Brevo:FromAddress không được để trống.")
 	.Validate(
 		x => !string.IsNullOrWhiteSpace(x.FromName),
-		"Email:Brevo:FromName không được để trống.")
-	.ValidateOnStart();
+		"Email:Brevo:FromName không được để trống.");
+if (!mobileLocal) brevoOptions.ValidateOnStart();
 
 builder.Services.AddHttpClient<BrevoEmailClient>();
 
@@ -1204,6 +1212,7 @@ dataSourceBuilder.MapEnum<InvitationStatusEnum>("tenant.invitation_status_enum")
 dataSourceBuilder.MapEnum<PayrollDisbursementItemStatus>("tenant.payroll_disbursement_item_status");
 dataSourceBuilder.MapEnum<PayrollDisbursementStatus>("tenant.payroll_disbursement_status");
 dataSourceBuilder.MapEnum<PayrollStatusEnum>("tenant.payroll_status_enum");
+dataSourceBuilder.MapEnum<PayrollDetailStatusEnum>("tenant.payroll_detail_status_enum");
 dataSourceBuilder.MapEnum<TenantInvoiceStatus>("tenant.tenant_invoice_status");
 dataSourceBuilder.MapEnum<UtilityTypeEnum>("tenant.utility_type_enum");
 dataSourceBuilder.MapEnum<VehicleTypeEnum>("tenant.vehicle_type_enum");
@@ -1238,7 +1247,7 @@ var renewalReminderEnabled =
 	builder.Configuration.GetValue<bool>(
 		$"{SubscriptionRenewalReminderOptions.SectionName}:Enabled");
 
-if (renewalReminderEnabled)
+if (!mobileLocal && renewalReminderEnabled)
 {
 	builder.Services.AddHostedService<
 		SubscriptionRenewalReminderWorker>();
@@ -1259,6 +1268,7 @@ builder.Services.AddScoped<
 
 
 builder.Services.AddControllers();
+builder.Services.AddMobileApi(builder.Configuration);
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddEndpointsApiExplorer();
 
@@ -1308,18 +1318,24 @@ await using (var scope = app.Services.CreateAsyncScope())
 	await initializer.InitializeAsync(
 		CancellationToken.None);
 
-	var payOSProviderAccountSeeder =
-		scope.ServiceProvider.GetRequiredService<
-			PlatformPayOSProviderAccountSeeder>();
+	if (!mobileLocal)
+	{
+		var payOSProviderAccountSeeder =
+			scope.ServiceProvider.GetRequiredService<
+				PlatformPayOSProviderAccountSeeder>();
 
-	await payOSProviderAccountSeeder.SeedAsync(
-		CancellationToken.None);
+		await payOSProviderAccountSeeder.SeedAsync(
+			CancellationToken.None);
+	}
 }
 
 //Gọi seeder
-await DataBaseSeeder.SeedPlatformAccountsAsync(
-	app.Services,
-	CancellationToken.None);
+if (!mobileLocal)
+{
+	await DataBaseSeeder.SeedPlatformAccountsAsync(
+		app.Services,
+		CancellationToken.None);
+}
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment() || swaggerEnabled)
@@ -1341,6 +1357,7 @@ app.UseCors(ReactCorsPolicy);
 app.UseAuthentication();
 
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapControllers();
 

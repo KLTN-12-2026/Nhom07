@@ -54,7 +54,7 @@ internal sealed class ContractConfiguration()
 
 			t.HasCheckConstraint(
 				"ck_contracts_file_size_positive",
-				"file_size_bytes > 0");
+				"file_size_bytes > 0 OR (file_size_bytes = 0 AND storage_key = '')");
 		});
 
 		b.HasOne(x => x.Tenant)

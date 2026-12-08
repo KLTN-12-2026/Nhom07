@@ -5,6 +5,7 @@ namespace EzCondo.BackEndServer.Contracts.Authentication.Tenant;
 public sealed class ChangeTenantPasswordRequest
 {
 	[Required]
+	[StringLength(256)]
 	public string CurrentPassword { get; set; } = string.Empty;
 
 	[Required]

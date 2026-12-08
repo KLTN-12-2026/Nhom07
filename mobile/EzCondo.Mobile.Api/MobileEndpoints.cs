@@ -14,7 +14,7 @@ public static class MobileEndpoints
         api.MapGet("/demo-accounts", async (EZCondoDbContext db) => await db.UserAccounts
             .Where(u => (u.Role == "resident" || u.Role == "staff") && u.Tenant != null
                 && (u.Tenant.Status == "active" || u.Tenant.Status == "trial"))
-            .Select(u => new Account(u.Id, u.Name, u.Role, u.Tenant!.Name, u.ApartmentCode)).ToListAsync());
+            .Select(u => new Account(u.Id, u.Name, u.Role, u.Tenant!.Name, u.ApartmentCode, false)).ToListAsync());
         api.MapPost("/sessions", async (SessionRequest request, MobileAccess access) =>
             await access.Load(request.AccountId)
                 ? Results.Ok(new SessionResponse(access.Issue(request.AccountId), access.Account()))
@@ -42,7 +42,7 @@ public static class MobileEndpoints
             return Results.Ok(await db.Invoices.AsNoTracking().Where(i => a.ApartmentCodes.Contains(i.ApartmentCode)
                 && i.ResidentName == a.User.Name).OrderByDescending(i => i.IssueDate)
                 .Select(i => new InvoiceDto(i.Id, i.InvoiceCode, i.Month, i.DueDate, i.Status, i.TotalAmount,
-                    i.Items.Select(x => new InvoiceLine(x.Description, x.Quantity, x.Unit, x.UnitPrice, x.Amount)).ToList())).ToListAsync());
+                    i.Items.Select(x => new InvoiceLine(x.Description, (decimal)x.Quantity, x.Unit, x.UnitPrice, x.Amount)).ToList())).ToListAsync());
         });
         secured.MapGet("/contracts", async (MobileAccess a, EZCondoDbContext db) =>
         {
@@ -171,5 +171,5 @@ public static class MobileEndpoints
     private static IResult Bad(string message) => Results.BadRequest(new { message });
     private static ComplaintDto ToDto(Complaint c) => new(c.Id, c.TicketCode, c.Title, c.Description, c.Category,
         c.ApartmentCode, c.Status, c.Priority, c.CreatedAt, c.AssignedTo, c.Deadline,
-        c.Messages.OrderBy(m => m.Timestamp).ThenBy(m => m.Id).Select(m => new MessageDto(m.Id, m.SenderName, m.SenderRole, m.Content, m.Timestamp)).ToList());
+        c.Messages.OrderBy(m => m.Timestamp).ThenBy(m => m.Id).Select(m => new MessageDto(m.Id, m.SenderName, m.SenderRole, m.Content, m.Timestamp)).ToList(), c.Images);
 }

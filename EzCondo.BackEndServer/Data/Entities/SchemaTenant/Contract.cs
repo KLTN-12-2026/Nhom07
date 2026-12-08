@@ -9,15 +9,17 @@ public sealed class Contract : IAuditableEntity, ISoftDeletableEntity
 
 	public string ContractNo { get; set; } = null!;
 
-	public string StorageKey { get; set; } = null!;
+	public string? ContractUrl { get; set; }
 
-	public string OriginalFileName { get; set; } = null!;
+	public string StorageKey { get; set; } = string.Empty;
 
-	public string ContentType { get; set; } = null!;
+	public string OriginalFileName { get; set; } = string.Empty;
+
+	public string ContentType { get; set; } = string.Empty;
 
 	public long FileSizeBytes { get; set; }
 
-	public string Sha256Hash { get; set; } = null!;
+	public string Sha256Hash { get; set; } = string.Empty;
 
 	public DateTimeOffset StartsAt { get; set; }
 

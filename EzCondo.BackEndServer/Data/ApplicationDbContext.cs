@@ -47,6 +47,7 @@ namespace EzCondo.BackEndServer.Data
 		public DbSet<ApartmentUtilityReading> ApartmentUtilityReadings => Set<ApartmentUtilityReading>();
 		public DbSet<ApartmentVehicleRegistration> ApartmentVehicleRegistrations => Set<ApartmentVehicleRegistration>();
 		public DbSet<StaffTimeSheet> StaffTimeSheets => Set<StaffTimeSheet>();
+		public DbSet<MobileSession> MobileSessions => Set<MobileSession>();
 		public DbSet<TenantManagementReport> TenantManagementReports => Set<TenantManagementReport>();
 		public DbSet<InvoicePaymentAllocation> InvoicePaymentAllocations => Set<InvoicePaymentAllocation>();
 
@@ -61,6 +62,16 @@ namespace EzCondo.BackEndServer.Data
 			b.Entity<IdentityUserClaim<Guid>>().ToTable("user_claims", "identity");
 			b.Entity<IdentityUserLogin<Guid>>().ToTable("user_logins", "identity");
 			b.Entity<IdentityUserToken<Guid>>().ToTable("user_tokens", "identity");
+			b.Entity<MobileSession>(session =>
+			{
+				session.ToTable("mobile_sessions", "security");
+				session.HasKey(x => x.Id);
+				session.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+				session.Property(x => x.UserId).HasColumnName("user_id");
+				session.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+				session.HasIndex(x => x.ExpiresAt);
+				session.HasOne<User>().WithMany().HasForeignKey(x => x.UserId);
+			});
 
 			b.HasPostgresExtension("citext");
 
@@ -108,6 +119,13 @@ namespace EzCondo.BackEndServer.Data
 			b.HasDefaultSchema("public");
 
 			b.ApplyConfigurationsFromAssembly(typeof(ApplicationDbContext).Assembly);
+			if (Database.IsInMemory())
+			{
+				b.Entity<Notification>().Property(x => x.PayloadJson)
+					.HasConversion(
+						payload => payload!.RootElement.GetRawText(),
+						json => System.Text.Json.JsonDocument.Parse(json, default));
+			}
 		}
 
 		public override int SaveChanges(bool acceptAllChangesOnSuccess)

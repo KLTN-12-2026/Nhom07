@@ -68,6 +68,12 @@ namespace EzCondo.BackEndServer.Migrations
 	            nullable: false,
 	            defaultValueSql: "'submitted'::tenant.complaint_status_enum");
 
+			migrationBuilder.Sql("""
+                UPDATE tenant.complaints
+                SET status = 'resolved'::tenant.complaint_status_enum
+                WHERE resolved_at IS NOT NULL;
+                """);
+
 			migrationBuilder.AddCheckConstraint(
                 name: "ck_complaints_resolved_at",
                 schema: "tenant",
