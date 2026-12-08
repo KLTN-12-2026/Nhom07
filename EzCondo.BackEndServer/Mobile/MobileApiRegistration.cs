@@ -59,6 +59,9 @@ public static class MobileApiRegistration
             options.AddPolicy("MobileInvitations", context => RateLimitPartition.GetFixedWindowLimiter(
                 context.User.FindFirstValue(AppClaimTypes.Subject) ?? "anonymous",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 6, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+            options.AddPolicy("MobilePasswordChange", context => RateLimitPartition.GetFixedWindowLimiter(
+                context.User.FindFirstValue(AppClaimTypes.Subject) ?? "anonymous",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 6, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
         });
         services.AddScoped<MobileIdentity>();
         return services;

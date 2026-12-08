@@ -181,6 +181,32 @@ public static class Ui
         Placeholder = placeholder, MaxLength = max, TextColor = Ink, PlaceholderColor = Muted,
         BackgroundColor = Colors.White, MinimumHeightRequest = 52, FontSize = 16
     };
+    public static View PasswordField(string title, string placeholder, out Entry input, int max = 128)
+    {
+        var entry = Entry(placeholder, max);
+        entry.IsPassword = true;
+        entry.IsTextPredictionEnabled = false;
+        entry.IsSpellCheckEnabled = false;
+        var toggle = new Button
+        {
+            Text = "Hiện",
+            TextColor = Primary,
+            BackgroundColor = Colors.Transparent,
+            MinimumHeightRequest = 48
+        };
+        SemanticProperties.SetDescription(toggle, $"Hiện {title.ToLowerInvariant()}");
+        toggle.Clicked += (_, _) =>
+        {
+            entry.IsPassword = !entry.IsPassword;
+            toggle.Text = entry.IsPassword ? "Hiện" : "Ẩn";
+            SemanticProperties.SetDescription(toggle, $"{toggle.Text} {title.ToLowerInvariant()}");
+        };
+        var row = new Grid { ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto)] };
+        row.Add(entry);
+        row.Add(toggle, 1);
+        input = entry;
+        return Field(title, row);
+    }
     public static Picker Picker(string title, IEnumerable<string> items)
     {
         var picker = new Picker { Title = title, TextColor = Ink, BackgroundColor = Colors.White, MinimumHeightRequest = 52 };

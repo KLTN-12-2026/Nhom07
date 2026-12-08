@@ -3,6 +3,7 @@ namespace EzCondo.Mobile.Contracts;
 public record Account(string Id, string Name, string Role, string TenantName, string? ApartmentCode, bool CanInviteResidents = false);
 public record SessionRequest(string AccountId);
 public record LoginRequest(string Email, string Password);
+public record ChangePasswordDto(string CurrentPassword, string NewPassword, string ConfirmPassword);
 public record ActivateInvitationDto(string Token, string Password, string ConfirmPassword);
 public record ActivatedInvitationDto(string Email);
 public record InviteResidentDto(string FullName, string Email);

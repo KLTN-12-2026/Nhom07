@@ -108,14 +108,35 @@ foreach (var status in new[] { HttpStatusCode.BadRequest, HttpStatusCode.Interna
             "activation submits only the token to the existing acceptance API");
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new ActivatedInvitationDto("resident@test.local")) };
     }));
-    var api = new MobileApi(client);
-    api.Configure("https://ezcondo.test/");
+    var api = new MobileApi(client, "https://ezcondo.test/");
     var token = new string('a', 43);
     await Fails<InvalidOperationException>(() => api.AcceptInvitation("https://other.test/api/mobile/invitation-activation#token=" + token,
         "Example!2026test", "Example!2026test"));
     Check(calls == 0, "activation never sends credentials to another configured origin");
     await api.AcceptInvitation("https://ezcondo.test/api/mobile/invitation-activation#token=" + token,
         "Example!2026test", "Example!2026test");
+}
+
+{
+    var input = new ChangePasswordDto("Current!2026test", "Changed!2026test", "Changed!2026test");
+    using var client = new HttpClient(new StubHandler(async request =>
+    {
+        if (request.RequestUri?.AbsolutePath == "/api/mobile/sessions")
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new SessionResponse("test-token",
+                    new Account("demo", "Resident", "resident", "EzCondo", null)))
+            };
+
+        Check(request.Method == HttpMethod.Post && request.RequestUri?.AbsolutePath == "/api/mobile/password"
+            && request.Headers.Authorization?.Parameter == "test-token"
+            && await request.Content!.ReadFromJsonAsync<ChangePasswordDto>() == input,
+            "password change submits the confirmation using the current mobile token");
+        return new HttpResponseMessage(HttpStatusCode.NoContent);
+    }));
+    var api = new MobileApi(client, "https://ezcondo.test/");
+    await api.SignIn("resident@test.local", input.CurrentPassword);
+    await api.ChangePassword(input);
 }
 
 sealed class StubHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler

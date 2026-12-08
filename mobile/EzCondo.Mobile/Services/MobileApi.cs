@@ -10,23 +10,20 @@ namespace EzCondo.Mobile.Services;
 public sealed class MobileApi
 {
     private readonly HttpClient client;
+    private readonly Uri baseAddress;
 
-    public MobileApi(HttpClient? client = null)
+    public MobileApi(HttpClient? client = null, string? baseUrl = null)
     {
         this.client = client ?? new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+        var url = baseUrl ?? "http://127.0.0.1:5275/";
+        if (!Uri.TryCreate(url.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
+            || (uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback))
+            || uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+            throw new InvalidOperationException("Địa chỉ máy chủ EzCondo không hợp lệ.");
+        baseAddress = new Uri(EmulatorAddress(uri.AbsoluteUri));
     }
     public Account? Account { get; private set; }
     public bool IsResident => Account?.Role == "resident";
-    public string BaseUrl { get; private set; } = EmulatorAddress(Preferences.Default.Get("shared-api-url", "http://127.0.0.1:5275/"));
-
-    public void Configure(string url)
-    {
-        if (!Uri.TryCreate(url.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
-            || uri.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(uri.UserInfo))
-            throw new InvalidOperationException("Địa chỉ API cần bắt đầu bằng http:// hoặc https://.");
-        BaseUrl = EmulatorAddress(uri.AbsoluteUri);
-        Preferences.Default.Set("shared-api-url", BaseUrl);
-    }
 
     private static string EmulatorAddress(string url)
     {
@@ -49,6 +46,9 @@ public sealed class MobileApi
         SignOut();
     }
 
+    public Task ChangePassword(ChangePasswordDto input) =>
+        Send<JsonElement>(HttpMethod.Post, "password", input, empty: true);
+
     public void SignOut()
     {
         Account = null;
@@ -65,7 +65,7 @@ public sealed class MobileApi
             {
                 var info = await Get<ServerInfo>("server");
                 if (info.Backend != "EzCondo.BackEndServer")
-                    throw new InvalidOperationException("Máy chủ không phải backend dùng chung EzCondo.");
+                    throw new InvalidOperationException("Không thể xác minh dịch vụ EzCondo. Vui lòng thử lại.");
                 return info;
             }
             // F5 can launch the app before the local API finishes its cold startup.
@@ -84,7 +84,7 @@ public sealed class MobileApi
         try
         {
             var route = path.StartsWith("api/", StringComparison.Ordinal) ? path : "api/mobile/" + path;
-            using var request = new HttpRequestMessage(method, new Uri(new Uri(BaseUrl), route));
+            using var request = new HttpRequestMessage(method, new Uri(baseAddress, route));
             if (body != null) request.Content = JsonContent.Create(body);
             using var response = await client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.Unauthorized && path != "sessions" && !anonymous)
@@ -104,10 +104,10 @@ public sealed class MobileApi
             if (empty) return default!;
             return await response.Content.ReadFromJsonAsync<T>() ?? throw new InvalidOperationException("API trả về dữ liệu trống.");
         }
-        catch (TaskCanceledException error) { throw new InvalidOperationException("Kết nối quá thời gian. Kiểm tra API và thử lại.", error); }
-        catch (HttpRequestException error) { throw new InvalidOperationException("Không kết nối được máy chủ. Kiểm tra API local và kết nối Android.", error); }
+        catch (TaskCanceledException error) { throw new InvalidOperationException("Kết nối quá thời gian. Vui lòng thử lại.", error); }
+        catch (HttpRequestException error) { throw new InvalidOperationException("Không kết nối được EzCondo. Vui lòng thử lại.", error); }
         // AndroidMessageHandler on .NET 9 uses WebException for transport failures.
-        catch (WebException error) { throw new InvalidOperationException("Không kết nối được máy chủ. Kiểm tra API local và kết nối Android.", error); }
+        catch (WebException error) { throw new InvalidOperationException("Không kết nối được EzCondo. Vui lòng thử lại.", error); }
     }
 
     public Task<ActivatedInvitationDto> AcceptInvitation(string link, string password, string confirmPassword)
@@ -118,7 +118,7 @@ public sealed class MobileApi
         if (token.Length != 43 || token.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
             throw new InvalidOperationException("Liên kết lời mời không hợp lệ.");
         var invitationOrigin = new Uri(EmulatorAddress(uri.AbsoluteUri)).GetLeftPart(UriPartial.Authority);
-        if (uri.UserInfo.Length != 0 || !string.Equals(invitationOrigin, new Uri(BaseUrl).GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
+        if (uri.UserInfo.Length != 0 || !string.Equals(invitationOrigin, baseAddress.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Liên kết lời mời không thuộc máy chủ EzCondo đang kết nối.");
 
         return Send<ActivatedInvitationDto>(HttpMethod.Post, "api/invitations/accept",

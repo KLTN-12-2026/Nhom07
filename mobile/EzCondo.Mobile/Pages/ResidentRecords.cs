@@ -121,7 +121,7 @@ public sealed class ProfilePage() : DataPage("Cá nhân")
             Ui.Text(App.Api.IsResident ? "Căn hộ " + p.Account.ApartmentCode : p.JobTitle ?? "Nhân viên")));
         Body.Add(Ui.Card(Ui.Section("Thông tin liên hệ"), Ui.Text(p.Phone), Ui.Text(p.Email)));
         if (!string.IsNullOrEmpty(p.Department)) Body.Add(Ui.Card(Ui.Section("Bộ phận"), Ui.Text(p.Department)));
-        Body.Add(Ui.Text("EzCondo · Phiên bản local 1.0.0", 12, Ui.Muted));
+        Body.Add(Ui.Action("Đổi mật khẩu", () => Open(new ChangePasswordPage(p.Email)), true));
         Body.Add(Ui.Action("Đăng xuất", async () =>
         {
             if (await DisplayAlert("Đăng xuất", "Kết thúc phiên sử dụng trên thiết bị này?", "Đăng xuất", "Ở lại"))

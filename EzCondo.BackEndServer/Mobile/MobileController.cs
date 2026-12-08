@@ -84,6 +84,18 @@ public sealed class MobileController(ApplicationDbContext db, UserManager<User> 
 
     private Task<(User User, Account Account)?> Current(CancellationToken ct) => identity.Find(User, ct);
 
+    [HttpPost("password")]
+    [EnableRateLimiting("MobilePasswordChange")]
+    public async Task<IActionResult> ChangePassword(ChangeTenantPasswordRequest request,
+        [FromServices] ITenantPasswordChangeService passwords, CancellationToken ct)
+    {
+        if (await Current(ct) is null) return Unauthorized();
+        var result = await passwords.ChangeAsync(request, ct);
+        if (result is null)
+            return BadRequest(new { message = "Mật khẩu hiện tại không đúng hoặc mật khẩu mới chưa đáp ứng yêu cầu." });
+        return NoContent();
+    }
+
     [HttpGet("profile")]
     public async Task<IActionResult> Profile(CancellationToken ct)
     {

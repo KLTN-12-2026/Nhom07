@@ -16,6 +16,7 @@
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
   </PropertyGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="EzCondoApiBaseUrl" Value="$(EzCondoApiBaseUrl)" Condition="'$(EzCondoApiBaseUrl)' != ''" />
     <MauiIcon Include="Resources/AppIcon/appicon.svg" Color="#003E80" />
     <MauiSplashScreen Include="Resources/Splash/splash.svg" Color="#003E80" BaseSize="128,128" />
     <MauiImage Include="Resources/Images/*.svg" BaseSize="24,24" />

@@ -14,6 +14,7 @@ using EzCondo.BackEndServer.Infrastructure.Email;
 using EzCondo.BackEndServer.Infrastructure.Invitations;
 using EzCondo.BackEndServer.Infrastructure.Invitations.Options;
 using EzCondo.BackEndServer.Mobile;
+using EzCondo.BackEndServer.Services.AccountInvitations;
 using EzCondo.BackEndServer.Services.Authentication;
 using EzCondo.BackEndServer.Services.Invitations;
 using EzCondo.Mobile.Contracts;
@@ -69,6 +70,8 @@ builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptio
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<ICurrentIdentityContext, CurrentIdentityContext>();
+builder.Services.AddScoped<ITenantPasswordChangeService, TenantPasswordChangeService>();
 builder.Services.AddScoped<JwtBearerEventsHandler>();
 builder.Services.AddSingleton<IInvitationTokenService, InvitationTokenService>();
 builder.Services.AddSingleton<TestInvitationSender>();
@@ -193,6 +196,11 @@ using (var scope = app.Services.CreateScope())
 try
 {
     Check((await client.GetAsync("/api/mobile/profile")).StatusCode == HttpStatusCode.Unauthorized, "anonymous requests rejected");
+    const string changePasswordPath = "/api/mobile/password";
+    const string newPassword = " Changed!2026@MậtKhẩu ";
+    var change = new { CurrentPassword = password, NewPassword = newPassword, ConfirmPassword = newPassword };
+    Check((await client.PostAsJsonAsync(changePasswordPath, change)).StatusCode == HttpStatusCode.Unauthorized,
+        "password change requires a mobile session");
     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", platformToken);
     Check(await client.GetFromJsonAsync<bool>("/web-auth-probe"), "web token authenticates the web scheme");
     Check((await client.GetAsync("/api/platform/subscription-plans")).IsSuccessStatusCode, "platform web token can read subscription plans");
@@ -315,6 +323,31 @@ try
     Check((await client.GetAsync("/WeatherForecast")).IsSuccessStatusCode, "existing web controller remains reachable");
     Check((await client.GetAsync("/api/platform/subscription-plans")).StatusCode == HttpStatusCode.Unauthorized, "mobile token cannot read platform subscription plans");
     Check((await client.GetAsync("/api/mobile/invoices")).StatusCode == HttpStatusCode.Forbidden, "staff cannot read resident invoices");
+    if (postgres is not null)
+    {
+        foreach (var email in new[] { "resident@test.local", "staff@test.local" })
+        {
+            var before = await client.PostAsJsonAsync("/api/mobile/sessions", new { email, password });
+            before.EnsureSuccessStatusCode();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+                (await before.Content.ReadFromJsonAsync<SessionResponse>())!.Token);
+
+            Check((await client.PostAsJsonAsync(changePasswordPath, change with { ConfirmPassword = "Mismatch!2026" })).StatusCode
+                == HttpStatusCode.BadRequest, "password confirmation must match");
+            Check((await client.PostAsJsonAsync(changePasswordPath, change with { CurrentPassword = "Incorrect!2026" })).StatusCode
+                == HttpStatusCode.BadRequest, "current password is required to change it");
+            Check((await client.PostAsJsonAsync(changePasswordPath, change)).StatusCode == HttpStatusCode.NoContent,
+                $"password change works for {email}");
+            Check((await client.GetAsync("/api/mobile/profile")).StatusCode == HttpStatusCode.Unauthorized,
+                "password change invalidates the old mobile token");
+            Check((await client.PostAsJsonAsync("/api/mobile/sessions", new { email, password })).StatusCode
+                == HttpStatusCode.Unauthorized, "old password can no longer sign in");
+            var after = await client.PostAsJsonAsync("/api/mobile/sessions", new { email, password = newPassword });
+            Check(after.IsSuccessStatusCode, "new password with spaces and accented characters can sign in");
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+                (await after.Content.ReadFromJsonAsync<SessionResponse>())!.Token);
+        }
+    }
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     db.Users.Single(x => x.Id == staff).IsDeleted = true;

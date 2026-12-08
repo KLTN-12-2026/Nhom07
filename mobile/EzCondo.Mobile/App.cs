@@ -1,3 +1,4 @@
+using System.Reflection;
 using EzCondo.Mobile.Pages;
 using EzCondo.Mobile.Services;
 
@@ -5,7 +6,8 @@ namespace EzCondo.Mobile;
 
 public sealed class App : Application
 {
-    public static MobileApi Api { get; } = new();
+    public static MobileApi Api { get; } = new(baseUrl: typeof(App).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(attribute => attribute.Key == "EzCondoApiBaseUrl")?.Value);
 
     public App()
     {

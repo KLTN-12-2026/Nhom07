@@ -80,7 +80,7 @@ PostgreSQL Windows binaries were downloaded from the official EDB binaries page:
 
 Connection credentials, random local JWT key, database files and test account credentials are kept under ignored `mobile/.local`. Never point the local seeder at a website/production database. It rejects connections other than the isolated local database. Mobile Local starts without PayOS or Brevo credentials and skips the platform account and PayOS seeders and the invitation and subscription workers. Website profiles retain their existing configuration validation and startup behavior.
 
-To later use the actual website database, configure its connection and JWT settings through the existing backend configuration mechanism and use the corresponding backend URL in mobile. Do not use the Mobile Local profile for that connection. Review and back up that database before running the backend's pre-existing automatic migrations.
+To connect an Android build to a hosted backend, pass its HTTPS base URL at build time with `dotnet build mobile/EzCondo.Mobile -f net9.0-android -p:EzCondoApiBaseUrl=https://api.example.com/`. The default points to the local backend. Configure the hosted backend's database and JWT settings separately through its deployment configuration.
 
 ## Android demo acceptance criteria
 
