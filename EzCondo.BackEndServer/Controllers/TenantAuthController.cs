@@ -14,10 +14,10 @@ namespace EzCondo.BackEndServer.Controllers
 	{
 		[AllowAnonymous]
 		[HttpPost("login")]
-		[ProducesResponseType<TenantLoginResponse>(StatusCodes.Status200OK)]
+		[ProducesResponseType<TenantLoginDiscoveryResponse>(StatusCodes.Status200OK)]
 		[ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 		[ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
-		public async Task<ActionResult<TenantLoginResponse>> Login(
+		public async Task<ActionResult<TenantLoginDiscoveryResponse>> Login(
 			[FromBody] TenantLoginRequest request,
 			CancellationToken cancellationToken)
 		{
@@ -31,8 +31,7 @@ namespace EzCondo.BackEndServer.Controllers
 			}
 
 			logger.LogWarning(
-				"Tenant login bị từ chối. TenantSlug: {TenantSlug}, Failure: {Failure}",
-				request.TenantSlug,
+				"Tenant login bị từ chối. Failure: {Failure}",
 				result.Failure);
 
 			return Unauthorized(
@@ -42,6 +41,30 @@ namespace EzCondo.BackEndServer.Controllers
 					Title = "invalid_credentials",
 					Detail = "Thông tin đăng nhập không hợp lệ."
 				});
+		}
+
+		[AllowAnonymous]
+		[HttpPost("login/select-tenant")]
+		public async Task<ActionResult<TenantAccessTokenResponse>> SelectTenant(
+			SelectTenantLoginRequest request,
+			CancellationToken cancellationToken)
+		{
+			var result =
+				await authService.SelectTenantAsync(
+					request,
+					cancellationToken);
+
+			if (result.IsSuccess)
+			{
+				return Ok(result.Value);
+			}
+
+			return Unauthorized(new ProblemDetails
+			{
+				Status = StatusCodes.Status401Unauthorized,
+				Title = "invalid_tenant_selection",
+				Detail = "Không thể xác thực tài khoản trong chung cư đã chọn."
+			});
 		}
 	}
 }

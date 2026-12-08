@@ -134,7 +134,7 @@ Thanh toán thương mại là quan hệ giữa nhà cung cấp EzCondo và khá
 - Tenant Admin bấm Thanh toán chỉ khởi tạo hoặc lấy lại PayOS payment link/QR cho số tiền còn thiếu; không tự động trừ tiền và backend không đọc/kiểm tra được số dư tài khoản người trả. Tài khoản/kênh PayOS nhận tiền thuộc Platform. Chỉ webhook PayOS đã xác minh mới được ghi nhận tiền và chuyển invoice sang `Paid` khi `PaidAmount >= TotalAmount`.
 - Để tối giản trạng thái invoice, thanh toán thiếu không chuyển invoice sang `PartiallyPaid`: invoice vẫn `Issued`, còn `PaidAmount` và trạng thái `Underpaid` của payment request phản ánh số tiền đã nhận/còn thiếu. Quá hạn được suy ra từ `Status == Issued && DueAt <= now`, không bắt buộc chuyển invoice sang `OverDue`. Các enum `PartiallyPaid`, `OverDue`, `Cancelled` hiện hữu được giữ để tương thích database nhưng service của luồng renewal không tạo các chuyển trạng thái đó.
 - Hủy hoặc hết hạn PayOS payment link không hủy invoice. Tenant Admin có thể tạo payment link mới cho invoice vẫn `Issued` và còn nợ.
-- Nếu Tenant Admin từ chối gia hạn, hệ thống dự kiến nhắc hết hạn trước 7 ngày và vào ngày cuối cùng để tenant chuẩn bị rút khỏi hệ thống. Sau khi hết hạn, một luồng đóng tenant an toàn sẽ chuyển tenant sang trạng thái `Expired` và từ chối đăng nhập. Luồng này được hoãn để thiết kế/triển khai riêng; `TenantStatusEnum` hiện chưa có `Expired` nên không được mô tả là đã hoàn thành.
+- Nếu Tenant Admin từ chối gia hạn, hệ thống nhắc hết hạn theo cấu hình lifecycle và đến thời điểm kết thúc sẽ chuyển tenant sang trạng thái `Expired`, xóa mềm các entity tenant hỗ trợ soft delete, vô hiệu token và từ chối đăng nhập; migration bổ sung enum/cột lifecycle phải được áp dụng trước khi phát hành.
 - `Expired` được định hướng là hết quyền sử dụng và có thể phục hồi/gia hạn lại, khác với `Closed` mang tính đóng vĩnh viễn.
 
 ### 6.4. Hỗ trợ và sự cố
@@ -160,6 +160,16 @@ Thanh toán thương mại là quan hệ giữa nhà cung cấp EzCondo và khá
 - Phê duyệt thanh toán lương và hoàn tiền Tenant do Quản lý trình.
 - Cho phép hoặc yêu cầu Platform hỗ trợ trong tenant của mình.
 - AI hỗ trợ nâng cao; sơ đồ ghi chú tính năng Premium.
+
+### 7.1. Quản lý nhân sự cấp cao
+
+- Chủ chung cư được tạo hồ sơ và mời một Quản lý trong chính tenant; role đích luôn do backend suy ra là `MANAGER`.
+- Mỗi tenant chỉ được có một Quản lý hoạt động. Kiểm tra phải áp dụng cho cả Quản lý đã kích hoạt và lời mời Quản lý đang chờ xử lý.
+- Không xây dựng chức năng danh sách nhiều Quản lý trong phạm vi hiện tại; giao diện chỉ cần xem chi tiết Quản lý duy nhất.
+- Trạng thái công việc của Quản lý dùng lại `User.StaffStatus`/`StaffStatusEnum` để biểu diễn `Working` hoặc `Resigned`; trường này không tự động thu hồi invitation, khóa tài khoản hoặc thu hồi role.
+- Vì mục tiêu demo khóa luận, email mời Quản lý sẽ hiển thị email đăng nhập và mật khẩu tạm; mật khẩu phải được lưu trong database dưới dạng hash, không lưu plaintext. Sau lần đăng nhập đầu tiên, hệ thống phải yêu cầu đổi mật khẩu; không đặt thời hạn cho mật khẩu tạm trong phạm vi demo. Luồng đã chốt là tài khoản được kích hoạt ngay với role `MANAGER`, không chờ link invitation để tự đặt mật khẩu.
+- Invitation của Quản lý không hết hạn theo nghiệp vụ đã chốt. Đây là ngoại lệ so với thời hạn token 48 giờ của các invitation thông thường.
+- Luồng mời `MANAGER -> STAFF` và `STAFF -> RESIDENT` hiện vẫn dùng thiết kế invitation cũ; sau khi hoàn thiện luồng Quản lý phải quay lại đánh giá và đồng bộ cơ chế mật khẩu tạm/đổi mật khẩu lần đầu nếu chủ dự án vẫn muốn áp dụng thống nhất.
 
 ## 8. Chức năng Tenant — Quản lý
 
@@ -358,7 +368,7 @@ Giai đoạn đầu chỉ nhằm đưa Swagger và các chức năng đã xây d
 
 - Chỉ luồng `Platform -> TENANT_ADMIN` được đi từ scope Platform sang scope Tenant. Quản trị viên Platform không được mời trực tiếp `MANAGER`, `STAFF` hoặc `RESIDENT`.
 - Các lời mời trong scope Tenant phải giữ nguyên `TenantId`; người gửi không được mời người dùng vào tenant khác.
-- Mỗi tenant chỉ có một `TENANT_ADMIN`. Chưa đặt giới hạn một người cho các role `MANAGER`, `STAFF` và `RESIDENT`.
+- Mỗi tenant chỉ có một `TENANT_ADMIN` và tối đa một Quản lý hoạt động với role `MANAGER`. Các role `STAFF` và `RESIDENT` vẫn có thể có nhiều người.
 - Role đích được backend suy ra từ loại endpoint/người gửi; không nhận và tin `RoleCode` do client tùy ý gửi.
 - Ma trận trên là ràng buộc nghiệp vụ nhạy cảm, phải kiểm tra tại service cùng với permission và tenant context; không chỉ dựa vào việc ẩn nút trên UI hoặc permission mặc định trong seed.
 
@@ -371,6 +381,8 @@ Giai đoạn đầu chỉ nhằm đưa Swagger và các chức năng đã xây d
 - Invitation phải thất bại khi đã `Accepted`, `Revoked`, `Expired`, bị xóa mềm, sai tenant, sai người nhận hoặc token/hash không khớp.
 - `Sent` chỉ có nghĩa SMTP đã chấp nhận thông điệp để chuyển tiếp, không chứng minh email đã vào hộp thư. Trạng thái nghiệp vụ invitation phải được phân biệt với dữ liệu giao nhận email như `EmailSentAt`, `LastEmailAttemptAt`, số lần thử và mã lỗi.
 - Khi chấp nhận, backend kiểm tra token và trạng thái, thiết lập mật khẩu qua ASP.NET Core Identity, xác nhận email, kích hoạt tài khoản, gán đúng role đích và đánh dấu `Accepted` trong một giao dịch nhất quán. Client không được quyết định role được gán.
+
+- Email là trường bắt buộc đối với tài khoản User thuộc Tenant. Email được dùng làm định danh liên hệ khi tạo tài khoản, gửi lời mời và kích hoạt tài khoản; backend phải từ chối dữ liệu thiếu email thay vì coi email là tùy chọn.
 
 #### Kênh nhận lời mời
 
@@ -392,3 +404,104 @@ Sprint 1 tập trung vào các chức năng của Quản trị viên Platform. C
 7. Xây dựng giao diện `/accept-invitation` để đọc token từ URL fragment, thiết lập mật khẩu và điều hướng sang Tenant Login.
 
 Không mô tả luồng invitation, authentication/authorization hoặc Sprint 1 là hoàn tất đầy đủ khi các hạng mục liên quan ở trên chưa được xử lý hoặc chưa có quyết định hoãn tiếp theo được chủ dự án xác nhận.
+
+## 19. Quyết định bổ sung sau khi rà soát Sprint 1
+
+- Luồng gia hạn subscription cần bổ sung trường hợp Tenant Admin từ chối gia hạn. Từ chối thể hiện ý định rút khỏi hệ thống khi kỳ subscription hiện tại kết thúc; không được hiểu là hủy ngay kỳ đang còn hiệu lực. Luồng trạng thái, thời điểm hết quyền sử dụng và khả năng khôi phục/gia hạn lại cần được thiết kế riêng.
+- Luồng đổi mật khẩu Tenant và endpoint logout Tenant được xác nhận chuyển sang Sprint 2. Không coi hai chức năng này là điều kiện đã hoàn tất trong Sprint 1; sau khi hoàn tất nhóm chức năng hiện tại phải nhắc lại để triển khai và retest.
+- Thứ tự ưu tiên Sprint 1 được xác nhận: hoàn thiện luồng Tenant Admin từ chối gia hạn và xử lý hết hạn subscription trước, sau đó hoàn thiện luồng invitation Tenant Admin.
+- Khi Tenant Admin bấm “Không gia hạn”, kỳ subscription hiện tại vẫn có hiệu lực đến thời điểm kết thúc; backend phải ghi nhận quyết định và lập lịch xử lý hết hạn, không hủy ngay kỳ đang dùng.
+- Khi tenant hết hạn do từ chối gia hạn, các entity tenant đã hỗ trợ `ISoftDeletableEntity` được xóa mềm với cùng mốc `ExpiredAt`; luồng khôi phục chỉ bỏ xóa mềm các bản ghi có `DeletedAt` đúng mốc hết hạn đó để không phục hồi dữ liệu đã bị xóa trước đó. Các bảng thanh toán không có cờ xóa mềm vẫn được giữ để bảo toàn audit.
+
+## 20. Quyết định bổ sung về căn hộ, hợp đồng và cư dân
+
+- Import hợp đồng căn hộ chỉ được coi là thành công khi file đã lưu, bản ghi hợp đồng đã commit và trạng thái căn hộ được chuyển sang `Occupied` (đã được thuê/mua) trong cùng giao dịch nghiệp vụ.
+- Phản hồi thành công của endpoint import phải trả rõ trạng thái mới của căn hộ và thông điệp để Nhân viên thực hiện biết rằng căn hộ đã chuyển sang đã được thuê/mua. Nếu cần thông báo bền vững cho toàn bộ Nhân viên, phải thiết kế riêng notification/outbox; không coi response HTTP là thông báo cho những người không thực hiện request.
+- Lời mời tài khoản `RESIDENT` của Nhân viên chỉ được tạo khi căn hộ đã có hợp đồng import thành công và đang ở trạng thái `Occupied`; service tạo lời mời phải kiểm tra `ApartmentId`, `TenantId`, hợp đồng hiệu lực và cư dân đích tại server.
+- Chức năng cập nhật trạng thái căn hộ chỉ được phép thao tác khi căn hộ chưa có cư dân mua/thuê. Trạng thái `Occupied` không được gán thủ công qua endpoint này; trạng thái đó chỉ do luồng import hợp đồng xác lập.
+- Các trường gắn với cư dân/hợp đồng không được cập nhật vòng qua chức năng cập nhật thông tin vận hành căn hộ. `ApartmentRenter` không được dùng để bypass import hợp đồng; nếu vẫn giữ field trong DTO tương thích, service phải từ chối thay đổi field này và yêu cầu đi qua luồng hợp đồng.
+
+## 21. Quyết định bổ sung về cấu trúc backend mobile
+
+- `EzCondo.Mobile.Contracts` chỉ chứa DTO request/response, record dữ liệu và enum dùng chung khi cần; không chứa `DbContext`, entity, service, controller hoặc logic nghiệp vụ.
+- Luồng xử lý backend của chức năng mobile vẫn nằm trong `EzCondo.BackEndServer`. Chức năng dùng chung cho tenant đặt trong các nhóm nghiệp vụ chung; chỉ chức năng thực sự riêng cho mobile mới đặt dưới nhóm `Mobile/<TênChứcNăng>`.
+- UI mobile là project MAUI riêng và chỉ gọi API backend; không sao chép logic tenant isolation, permission hoặc nghiệp vụ vào MAUI.
+
+## 22. Quyết định bổ sung về tích hợp UI mobile
+
+- Khi lấy UI từ repo mobile, giữ nguyên layout, màu sắc và các component trình bày của mobile dev.
+- Chỉ thay lớp gọi API, DTO và điều kiện hiển thị theo role để khớp backend chung hiện tại.
+- Không sao chép `MobileApi`, `Mobile.Api`, database hoặc migration cũ vào source tích hợp.
+- Mọi so sánh role ở client phải dùng so sánh không phân biệt hoa thường; client chỉ dùng điều này để điều khiển hiển thị, còn quyền thật vẫn do backend kiểm tra.
+
+## 23. Đề xuất tạm thời về đăng nhập Tenant bằng email
+
+- Tạm thời không yêu cầu người dùng nhập `TenantSlug` trên UI đăng nhập Tenant.
+- Backend sẽ suy ra Tenant từ email đăng nhập; email Tenant được giả định duy nhất toàn hệ thống.
+- Backend vẫn phải kiểm tra tài khoản có `TenantId`, tenant đang khả dụng, tài khoản có thể đăng nhập và có role Tenant đang hoạt động; không được tin TenantId từ client.
+- Nếu dữ liệu thực tế cho phép một email thuộc nhiều tenant, thiết kế này phải được xem xét lại trước khi phát hành vì email không còn đủ để suy ra duy nhất tenant.
+- `TenantSlug` vẫn có thể trả trong response sau đăng nhập để lưu phiên và hiển thị ngữ cảnh tenant.
+
+## 24. Quyết định về thanh toán lương Tenant
+
+- EzCondo không trực tiếp gọi PayOS payout và không trực tiếp điều khiển Internet Banking.
+- EzCondo chỉ tổng hợp dữ liệu bảng lương và tạo file thanh toán theo format của một ngân hàng mục tiêu.
+- Chủ chung cư là người đăng nhập Internet Banking, import file, kiểm tra, xác thực bằng OTP/chữ ký số và thực hiện chuyển tiền.
+- EzCondo không lưu username, password, OTP, token hoặc private key/chữ ký số ngân hàng.
+- Trạng thái thanh toán phải phân biệt ít nhất: `ReadyForBankExport`, `Exported`, `AwaitingBankConfirmation`, `Paid`, `PartiallyPaid`, `Failed`.
+- EzCondo cần một bước đối soát sau giao dịch, bằng mã giao dịch, file kết quả hoặc chứng từ do Chủ chung cư cung cấp; không tự coi việc xuất file là đã thanh toán.
+- Giai đoạn đầu chỉ hỗ trợ một format ngân hàng đã chọn; không giả định có một chuẩn file dùng chung cho mọi ngân hàng.
+- Quyền phê duyệt tài chính vẫn thuộc Chủ chung cư theo quy trình Tenant; dữ liệu thanh toán phải giữ TenantId và audit đầy đủ.
+
+## 25. Quyết định về luồng bảng lương Tenant
+
+- Quản lý tạo kỳ lương tháng và các bảng lương nháp; bảng lương có trường ghi chú.
+- Quản lý được cập nhật chi tiết bảng lương khi `PayrollDetail.Status` là `Draft` hoặc `EmployeeConfirmed`; các trạng thái khác không được cập nhật bằng luồng này.
+- Quản lý gửi bảng lương nháp cho từng Nhân viên kiểm tra; tên nghiệp vụ nên thể hiện đây là bước xem xét, không phải phát hành cuối cùng.
+- Nhân viên chỉ được xem bảng lương của chính mình trên mobile, có thể ghi chú sai lệch và chọn xác nhận.
+- Ghi chú của Nhân viên không sửa trực tiếp số tiền hoặc dữ liệu gốc trong bảng lương. Nếu có ghi chú, bảng lương phải ở trạng thái cần Quản lý xử lý và Nhân viên xác nhận lại sau khi được cập nhật.
+- Khi Nhân viên xác nhận thành công, backend cập nhật trạng thái bảng lương tương ứng và tạo thông báo trong hệ thống cho Nhân viên.
+- Quản lý chỉ được trình kỳ lương cho Chủ chung cư khi các bảng lương đã được xác nhận hoặc các ghi chú đã được xử lý theo chính sách được chốt.
+- Chủ chung cư được xem danh sách và số liệu tổng hợp của kỳ lương, xác nhận kỳ lương trước khi export file ngân hàng.
+- File export dùng format của một ngân hàng mục tiêu; sau này bổ sung schema ngân hàng cụ thể mà không thay đổi dữ liệu bảng lương cốt lõi.
+
+## 26. Quyết định bổ sung về vòng duyệt và phát hành bảng lương
+
+- Sau khi Nhân viên xác nhận, nếu Quản lý chỉnh sửa bảng lương thì chi tiết đó quay về `Draft` và phải được Nhân viên xác nhận lại.
+- Quản lý gửi kỳ lương sau khi đã xử lý xác nhận/ghi chú của Nhân viên cho Chủ chung cư.
+- Khi Chủ chung cư duyệt, kỳ/chi tiết bảng lương chuyển sang trạng thái đã được Chủ chung cư duyệt.
+- Chỉ sau khi được Chủ chung cư duyệt, Quản lý mới được phát hành bảng lương chính thức cho Nhân viên.
+- Sau khi phát hành chính thức, kỳ lương chuyển sang `Published` và không còn được cập nhật bằng luồng nháp.
+
+## 27. Quyết định bổ sung về số ngày trong tháng
+
+- `StandardWorkingDay` của một bảng lương phải được đối chiếu với tổng số ngày thực tế của tháng lương, không cố định tối đa là 30 hoặc 31.
+- Backend tính `TotalDaysInThisMonth` từ `PayrollMonth` bằng lịch Gregorian; chỉ chấp nhận `0 <= StandardWorkingDay <= TotalDaysInThisMonth`.
+- Quy tắc này áp dụng cả khi tạo bảng lương từ dữ liệu chấm công và khi Quản lý cập nhật bảng lương nháp.
+- `StandardDailySalary` vẫn giữ nguyên theo hồ sơ nhân viên; số ngày tháng chỉ quyết định số ngày công hợp lệ và các khoản cộng/trừ.
+
+## 28. Quyết định về cấu trúc các chức năng phân rã
+
+- Các chức năng phân rã cùng thuộc một chức năng cha được ưu tiên dùng chung một interface service, một class service xử lý và một controller khi route, policy và transaction boundary phù hợp.
+- Contract request/response/failure của từng chức năng vẫn được tách riêng để giữ rõ ràng nghiệp vụ và tránh DTO dùng sai ngữ cảnh.
+- Chỉ tách service hoặc controller khi có khác biệt thực sự về quyền, vòng đời giao dịch, trạng thái nghiệp vụ, dependency hoặc route khiến dùng chung làm giảm an toàn và khả năng bảo trì; khi tách phải ghi rõ lý do.
+- Với chức năng cập nhật chi tiết bảng lương, Quản lý chỉ được cập nhật khi `PayrollDetail.Status` là `Draft` hoặc `EmployeeConfirmed`. Nếu sửa bản ghi `EmployeeConfirmed`, trạng thái phải quay về `Draft` để Nhân viên xác nhận lại.
+
+## 29. Quyết định về trình duyệt bảng lương
+
+- Quản lý chỉ được trình một kỳ lương khi `Payroll.Status` là `Draft` và tất cả `PayrollDetail.Status` đều là `EmployeeConfirmed`.
+- Khi trình thành công, kỳ lương chuyển sang `Pending_approval` và các chi tiết chuyển sang `SubmittedForOwnerApproval`.
+- Một kỳ lương chỉ được trình Chủ chung cư đúng một lần; các lần gọi lại sau khi đã rời trạng thái `Draft` phải bị từ chối.
+- Quản lý và controller của luồng trình dùng chung với nhóm chức năng Quản lý bảng lương; request/response/result/failure vẫn tách riêng.
+
+## 30. Quyết định bổ sung về báo cáo và thống kê của Quản lý
+
+- Giai đoạn đầu chỉ hỗ trợ báo cáo theo quý; báo cáo năm có thể để sau nếu khối lượng dữ liệu quá lớn.
+- Quản lý bao gồm cả nhân sự có role `MANAGER` và `STAFF` khi thống kê tình hình nhân sự.
+- `User.FirstPasswordSetAt` được dùng làm mốc tạm thời để xác định thời điểm tài khoản nhân sự được kích hoạt lần đầu; đây là proxy cho thời điểm bắt đầu làm việc, không phải lịch sử tuyển dụng đầy đủ.
+- Báo cáo được tạo theo yêu cầu. Quy trình gồm tạo bản nháp, cho phép Quản lý bổ sung dữ liệu thủ công còn thiếu, sau đó gửi bản chốt cho Chủ chung cư. Khi gửi, hệ thống phải lưu snapshot và thời điểm `AsOf`; không để Chủ chung cư đọc lại bằng truy vấn động làm thay đổi kết quả đã gửi.
+- Số liệu hệ thống tính được và số liệu Quản lý nhập thủ công phải được phân biệt rõ nguồn, ghi nhận người nhập, thời điểm và ghi chú. Không cho sửa trực tiếp các số liệu có nguồn chắc chắn như giao dịch đã xác minh hoặc số tiền hóa đơn.
+- Báo cáo tài chính chỉ khẳng định các khoản thu/chi đã ghi nhận trong hệ thống. Nếu thiếu chi phí vận hành, kết quả lỗ/lãi phải là `null` hoặc được đánh dấu `Partial`, không coi dữ liệu thiếu là số 0.
+- `tenant.reports.profit` được cấp cho role `MANAGER` để Quản lý có thể lập báo cáo thu-chi/lỗ-lãi theo phạm vi đã chốt.
+- Hồ sơ Cư dân cần có trường số lượng thành viên trong căn hộ do Nhân viên nhập khi tạo hồ sơ; Cư dân chỉ được xem, không được sửa hoặc xóa. Trường này dùng để tính số người thực tế trong các căn hộ có cư dân đại diện.
+- Báo cáo biến động nhân khẩu phải tách ít nhất: số tài khoản Cư dân, số hợp đồng cư trú còn hiệu lực và số người thực tế theo số thành viên trong căn hộ. Lịch sử thay đổi nhân khẩu cần bổ sung hạ tầng hoặc dữ liệu lịch sử nếu muốn tính chính xác biến động theo quý.

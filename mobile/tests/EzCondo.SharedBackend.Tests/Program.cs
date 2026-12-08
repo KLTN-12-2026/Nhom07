@@ -52,6 +52,12 @@ else
     source.MapEnum<TenantInvoiceStatus>("tenant.tenant_invoice_status");
     source.MapEnum<PayrollStatusEnum>("tenant.payroll_status_enum");
     source.MapEnum<InvitationStatusEnum>("tenant.invitation_status_enum");
+    source.MapEnum<ApartmentOccupancyStatusEnum>("tenant.apartment_occupancy_status_enum");
+    source.MapEnum<ComplaintStatusEnum>("tenant.complaint_status_enum");
+    source.MapEnum<StaffStatusEnum>("identity.staff_status_enum");
+    source.MapEnum<PayrollDetailStatusEnum>("tenant.payroll_detail_status_enum");
+    source.MapEnum<ServiceKindEnum>("tenant.service_kind_enum");
+    source.MapEnum<ServiceStatusEnum>("tenant.service_status_enum");
     var dataSource = source.Build();
     builder.Services.AddSingleton(dataSource);
     builder.Services.AddDbContext<ApplicationDbContext>(o => o.UseNpgsql(dataSource));
@@ -115,6 +121,11 @@ using (var scope = app.Services.CreateScope())
     var platformUser = new User { Id = Guid.NewGuid(), UserName = "platform@test.local", Email = "platform@test.local",
         FullName = "Platform admin", Status = UserStatusEnum.Active, EmailConfirmed = true };
     Check((await users.CreateAsync(platformUser, password)).Succeeded, "platform fixture user created");
+    var platformRole = new Role { Id = Guid.NewGuid(), Scope = RoleScopeEnum.Platform,
+        Code = DbInitializer.PlatformAdminRoleCode, Name = "Platform admin" };
+    db.Roles.Add(platformRole);
+    db.UserRoles.Add(new UserRole { Id = Guid.NewGuid(), UserId = platformUser.Id,
+        RoleId = platformRole.Id, Scope = RoleScopeEnum.Platform });
     platformToken = scope.ServiceProvider.GetRequiredService<IJwtTokenService>()
         .CreateAccessToken(platformUser, RoleScopeEnum.Platform, [DbInitializer.PlatformAdminRoleCode]).Token;
     foreach (var (id, email, role) in new[] { (resident, "resident@test.local", "RESIDENT"), (neighbor, "neighbor@test.local", "RESIDENT"), (staff, "staff@test.local", "STAFF") })
@@ -137,7 +148,10 @@ using (var scope = app.Services.CreateScope())
     db.Invoices.AddRange(
         new Invoice { Id = ownInvoice, TenantId = tenant, ApartmentId = ownApartment.Id, CreatedByStaff = staff, InvoiceNo = "OWN", TotalAmount = 123456.78m, Status = TenantInvoiceStatus.Published },
         new Invoice { Id = foreignInvoice, TenantId = tenant, ApartmentId = otherApartment.Id, CreatedByStaff = staff, InvoiceNo = "NEIGHBOR", TotalAmount = 999999, Status = TenantInvoiceStatus.Published },
-        new Invoice { Id = Guid.NewGuid(), TenantId = tenant, ApartmentId = ownApartment.Id, CreatedByStaff = staff, InvoiceNo = "DRAFT", Status = TenantInvoiceStatus.Draft });
+        new Invoice { Id = Guid.NewGuid(), TenantId = tenant, ApartmentId = ownApartment.Id, CreatedByStaff = staff, InvoiceNo = "DRAFT", BillingPeriod = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), Status = TenantInvoiceStatus.Draft });
+    db.Contracts.Add(new Contract { Id = Guid.NewGuid(), TenantId = tenant, ApartmentId = ownApartment.Id, ImportedBy = staff,
+        ContractNo = "LEGACY-CONTRACT", ContractUrl = "https://example.invalid/contract",
+        StartsAt = DateTimeOffset.UtcNow.AddDays(-1), EndsAt = DateTimeOffset.UtcNow.AddYears(1) });
     var own = new Complaint { Id = Guid.NewGuid(), TenantId = tenant, CreatedByResident = resident, Title = "Own complaint", Message = "Own details", ReceivedByStaff = staff };
     complaintId = own.Id;
     var foreignResident = new User { Id = Guid.NewGuid(), UserName = "other@test.local", Email = "other@test.local", FullName = "Other tenant resident", TenantId = otherTenant, Status = UserStatusEnum.Active };
@@ -145,14 +159,16 @@ using (var scope = app.Services.CreateScope())
     db.Complaints.AddRange(own,
         new Complaint { Id = unassignedComplaintId, TenantId = tenant, CreatedByResident = neighbor, Title = "Neighbor complaint", Message = "Private" },
         new Complaint { Id = Guid.NewGuid(), TenantId = otherTenant, CreatedByResident = foreignResident.Id, Title = "Other tenant", Message = "Private" });
+    var nextPayrollMonth = new DateOnly(2026, 1, 1);
     void AddPayroll(Guid tenantId, Guid employeeId, Guid authorId, string title, PayrollStatusEnum status, bool deleted = false)
     {
         var payroll = new Payroll { Id = Guid.NewGuid(), TenantId = tenantId, CreatedBy = authorId,
-            Title = title, Status = status, IsDeleted = deleted, Netpay = 999_999m,
+            Title = title, PayrollMonth = nextPayrollMonth, Status = status, IsDeleted = deleted, Netpay = 999_999m,
             PublishedAt = status == PayrollStatusEnum.Published ? DateTimeOffset.UtcNow : null };
         db.Payrolls.Add(payroll);
         db.PayrollDetails.Add(new PayrollDetail { Id = Guid.NewGuid(), TenantId = tenantId, PayrollId = payroll.Id,
             StaffReceive = employeeId, BaseSalary = 5_000.25m, Allowance = 200.50m, Deduction = 81.00m });
+        nextPayrollMonth = nextPayrollMonth.AddMonths(1);
     }
     AddPayroll(tenant, staff, staff, "OWN_PUBLISHED_PAYROLL", PayrollStatusEnum.Published);
     AddPayroll(tenant, neighbor, staff, "OTHER_EMPLOYEE_PAYROLL", PayrollStatusEnum.Published);
@@ -178,9 +194,16 @@ try
     var secondSession = await client.PostAsJsonAsync("/api/mobile/sessions", new { email = "resident@test.local", password });
     secondSession.EnsureSuccessStatusCode();
     var secondToken = (await secondSession.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("token").GetString();
-    var residentWebLogin = await client.PostAsJsonAsync("/api/tenant/auth/login", new { tenantSlug = "a", email = "resident@test.local", password });
+    var residentWebLogin = await client.PostAsJsonAsync("/api/tenant/auth/login", new { email = "resident@test.local", password });
     residentWebLogin.EnsureSuccessStatusCode();
-    var residentWebToken = (await residentWebLogin.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("accessToken").GetString();
+    var residentWebToken = (await residentWebLogin.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>())
+        .GetProperty("accessToken").GetProperty("accessToken").GetString();
+    var selectedWebLogin = await client.PostAsJsonAsync("/api/tenant/auth/login/select-tenant",
+        new { tenantId = tenant, email = "resident@test.local", password });
+    Check(selectedWebLogin.IsSuccessStatusCode, "web tenant selection accepts a valid account in its own tenant");
+    Check((await client.PostAsJsonAsync("/api/tenant/auth/login/select-tenant",
+        new { tenantId = otherTenant, email = "resident@test.local", password })).StatusCode
+        == HttpStatusCode.Unauthorized, "web tenant selection rejects the same credentials in a different tenant");
     Check((await client.DeleteAsync("/api/mobile/sessions/current")).StatusCode == HttpStatusCode.NoContent, "Android logout revokes the current session");
     Check((await client.GetAsync("/api/mobile/profile")).StatusCode == HttpStatusCode.Unauthorized, "revoked Android token cannot be reused");
     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", residentWebToken);
@@ -191,6 +214,8 @@ try
     var invoices = await client.GetStringAsync("/api/mobile/invoices");
     Check(invoices.Contains("OWN") && !invoices.Contains("NEIGHBOR") && !invoices.Contains("DRAFT"), "resident sees own published invoices only");
     Check(invoices.Contains("123456.78"), "decimal invoice amounts preserved");
+    Check((await client.GetStringAsync("/api/mobile/contracts")).Contains("LEGACY-CONTRACT"),
+        "resident can still list a contract that predates file upload");
     Check((await client.GetAsync("/api/mobile/payrolls")).StatusCode == HttpStatusCode.Forbidden, "resident cannot read payroll");
     Check((await client.PostAsJsonAsync("/api/mobile/resident-invitations", new { fullName = "Resident", email = "invite@test.local" })).StatusCode
         == HttpStatusCode.Forbidden, "resident cannot send invitations");

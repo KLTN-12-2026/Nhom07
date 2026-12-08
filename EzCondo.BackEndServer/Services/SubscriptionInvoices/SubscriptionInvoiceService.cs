@@ -640,6 +640,221 @@ namespace EzCondo.BackEndServer.Services.SubscriptionInvoices
 					cancellationToken);
 		}
 
+		public async Task<UpdateSubscriptionInvoiceDraftResult> UpdateDraftAsync(
+			Guid invoiceId, 
+			CancellationToken cancellationToken = default)
+		{
+			if (invoiceId == Guid.Empty)
+			{
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.InvoiceNotFound);
+			}
+
+			if (!TryGetCurrentUserId(out var platformAdminId))
+			{
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.InvalidIdentity);
+			}
+
+			var isPlatformAdmin =
+				await IsPlatformAdminAsync(
+					platformAdminId,
+					cancellationToken);
+
+			if (!isPlatformAdmin)
+			{
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.PlatformAdminRequired);
+			}
+
+			var invoice =
+				await dbcontext.SubscriptionInvoices
+					.AsNoTracking()
+					.Where(x =>
+						x.Id == invoiceId &&
+						!x.IsDeleted)
+					.Select(x => new
+					{
+						x.Id,
+						x.InvoiceNo,
+						x.TenantId,
+						x.Status,
+						x.PaidAmount,
+						x.IssuedByAdminId,
+						x.IssuedAt
+					})
+					.SingleOrDefaultAsync(cancellationToken);
+
+			if (invoice is null)
+			{
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.InvoiceNotFound);
+			}
+
+			if (invoice.Status != SubscriptionInvoiceStatus.Draft ||
+				invoice.IssuedByAdminId.HasValue ||
+				invoice.IssuedAt.HasValue)
+			{
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.InvoiceNotDraft);
+			}
+
+			if (invoice.PaidAmount != 0)
+			{
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.PaymentAlreadyExists);
+			}
+
+			var hasPaymentAttempt =
+				await dbcontext.SubscriptionPaymentAttempts
+					.AsNoTracking()
+					.AnyAsync(
+						x => x.SubscriptionInvoiceId == invoiceId,
+						cancellationToken);
+
+			if (hasPaymentAttempt)
+			{
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.PaymentAlreadyExists);
+			}
+
+			var renewal =
+				await dbcontext.SubscriptionRenewalRequests
+					.AsNoTracking()
+					.Where(x =>
+						x.SubscriptionInvoiceId == invoiceId &&
+						x.TenantId == invoice.TenantId)
+					.Select(x => new
+					{
+						x.Id,
+						x.Status,
+						x.SubscriptionInvoiceId
+					})
+					.SingleOrDefaultAsync(cancellationToken);
+
+			if (renewal is null)
+			{
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.RenewalRequestNotFound);
+			}
+
+			if (renewal.Status !=
+					SubscriptionRenewalRequestStatus.InvoiceDraftCreated ||
+				renewal.SubscriptionInvoiceId != invoiceId)
+			{
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.RenewalRequestNotReady);
+			}
+
+			var now = timeProvider.GetUtcNow();
+
+			await using var transaction =
+				await dbcontext.Database.BeginTransactionAsync(
+					cancellationToken);
+
+			try
+			{
+				var affectedInvoiceRows =
+					await dbcontext.SubscriptionInvoices
+						.Where(x =>
+							x.Id == invoiceId &&
+							!x.IsDeleted &&
+							x.Status == SubscriptionInvoiceStatus.Draft &&
+							x.PaidAmount == 0 &&
+							x.IssuedByAdminId == null &&
+							x.IssuedAt == null)
+						.ExecuteUpdateAsync(
+							setters => setters
+								.SetProperty(
+									x => x.IsDeleted,
+									true)
+								.SetProperty(
+									x => x.DeletedAt,
+									(DateTimeOffset?)now)
+								.SetProperty(
+									x => x.DeletedByAdminId,
+									(Guid?)platformAdminId)
+								.SetProperty(
+									x => x.UpdatedAt,
+									(DateTimeOffset?)now),
+							cancellationToken);
+
+				if (affectedInvoiceRows == 0)
+				{
+					await transaction.RollbackAsync(
+						CancellationToken.None);
+
+					return UpdateSubscriptionInvoiceDraftResult.Failed(
+						UpdateSubscriptionInvoiceDraftFailure.ConcurrencyConflict);
+				}
+
+				var affectedRenewalRows =
+					await dbcontext.SubscriptionRenewalRequests
+						.Where(x =>
+							x.Id == renewal.Id &&
+							x.TenantId == invoice.TenantId &&
+							x.SubscriptionInvoiceId == invoiceId &&
+							x.Status ==
+								SubscriptionRenewalRequestStatus.InvoiceDraftCreated)
+						.ExecuteUpdateAsync(
+							setters => setters
+								.SetProperty(
+									x => x.Status,
+									SubscriptionRenewalRequestStatus
+										.AwaitingPlatformReview)
+								.SetProperty(
+									x => x.PlatformReviewedByAdminId,
+									(Guid?)null)
+								.SetProperty(
+									x => x.PlatformReviewedAt,
+									(DateTimeOffset?)null)
+								.SetProperty(
+									x => x.SubscriptionInvoiceId,
+									(Guid?)null)
+								.SetProperty(
+									x => x.UpdatedAt,
+									(DateTimeOffset?)now),
+							cancellationToken);
+
+				if (affectedRenewalRows == 0)
+				{
+					await transaction.RollbackAsync(
+						CancellationToken.None);
+
+					return UpdateSubscriptionInvoiceDraftResult.Failed(
+						UpdateSubscriptionInvoiceDraftFailure.ConcurrencyConflict);
+				}
+
+				await transaction.CommitAsync(
+					cancellationToken);
+			}
+			catch (DbUpdateException)
+			{
+				await transaction.RollbackAsync(
+					CancellationToken.None);
+
+				return UpdateSubscriptionInvoiceDraftResult.Failed(
+					UpdateSubscriptionInvoiceDraftFailure.PersistenceFailure);
+			}
+			catch
+			{
+				await transaction.RollbackAsync(
+					CancellationToken.None);
+				throw;
+			}
+
+			return UpdateSubscriptionInvoiceDraftResult.Success(
+				new UpdateSubscriptionInvoiceDraftResponse(
+					invoice.Id,
+					invoice.InvoiceNo,
+					renewal.Id,
+					invoice.TenantId,
+					invoice.Status,
+					SubscriptionRenewalRequestStatus.AwaitingPlatformReview,
+					platformAdminId,
+					now));
+		}
+
 		private sealed record RenewalInvoiceSource(
 			Guid RequestId,
 			Guid TenantId,

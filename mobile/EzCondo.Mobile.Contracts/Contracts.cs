@@ -20,7 +20,7 @@ public record VehicleDto(string Type, string Plate);
 public record Overview(int OpenComplaints, int PendingParcels, decimal AmountDue, int ShiftCount);
 public record InvoiceDto(string Id, string Code, string Month, string DueDate, string Status, decimal Total,
     List<InvoiceLine> Items);
-public record InvoiceLine(string Description, double Quantity, string Unit, decimal UnitPrice, decimal Amount);
+public record InvoiceLine(string Description, decimal Quantity, string Unit, decimal UnitPrice, decimal Amount);
 public record ContractDto(string Number, string Type, string StartDate, string EndDate, string Status,
     long? MonthlyRent, long? Deposit);
 public record ParcelDto(string TrackingCode, string Courier, string ArrivedAt, string Status, string? Locker);

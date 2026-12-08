@@ -95,6 +95,12 @@ namespace EzCondo.BackEndServer.Controllers
 						"active_role_already_exists",
 						"Tài khoản hoặc tenant đã có vai trò hoạt động.")),
 
+				AcceptInvitationFailure.ResidentContractUnavailable =>
+					Conflict(CreateProblem(
+						StatusCodes.Status409Conflict,
+						"resident_contract_unavailable",
+						"Hợp đồng hoặc căn hộ không còn phù hợp để kích hoạt cư dân.")),
+
 				_ => Problem(
 					statusCode:
 						StatusCodes.Status500InternalServerError,

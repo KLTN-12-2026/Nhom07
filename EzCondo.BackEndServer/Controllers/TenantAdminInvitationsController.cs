@@ -1,7 +1,7 @@
-﻿using EzCondo.BackEndServer.Contracts.TenantAdminInvitations;
+﻿using EzCondo.BackEndServer.Contracts.AccountInvitations;
 using EzCondo.BackEndServer.Data.Enums;
 using EzCondo.BackEndServer.Infrastructure.Authentication;
-using EzCondo.BackEndServer.Services.TenantAdminInvitations;
+using EzCondo.BackEndServer.Services.AccountInvitations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,33 +9,42 @@ namespace EzCondo.BackEndServer.Controllers
 {
 	[ApiController]
 	[Authorize(Policy = AuthPolicies.PlatformTenantInvitationCreate)]
-	[Route("api/platform/tenants/{tenantId:guid}/tenant-admin-invitations")]
+	[Route("api/platform/tenants/{tenantId:guid}/tenant-admin")]
 	public sealed class TenantAdminInvitationsController(
-		ITenantAdminInvitationService invitationService)
+		IAccountInvitationWorkflowService invitationService)
 		: ControllerBase
 	{
 		[HttpPost]
-		[ProducesResponseType<TenantAdminInvitationResponse>(StatusCodes.Status201Created)]
-		[ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
-		[ProducesResponseType(StatusCodes.Status401Unauthorized)]
+		[ProducesResponseType<AccountInvitationResponse>(StatusCodes.Status201Created)]
+		[ProducesResponseType<AccountInvitationResponse>(StatusCodes.Status202Accepted)]
 		[ProducesResponseType(StatusCodes.Status403Forbidden)]
 		[ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
 		[ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+		[ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+		[ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
 		[ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
-		[ProducesResponseType(StatusCodes.Status202Accepted)]
-		public async Task<ActionResult<TenantAdminInvitationResponse>> Create(
-			Guid tenantId,
-			[FromBody] CreateTenantAdminInvitationRequest request,
-			CancellationToken cancellationToken)
+		public async Task<ActionResult<AccountInvitationResponse>> 
+			CreateTenantAdmin(
+				[FromRoute] Guid tenantId,
+				[FromBody] CreateTenantAdminRequest request,
+				CancellationToken cancellationToken)
 		{
-			var result = await invitationService.CreateAsync(
+			if(request is null)
+			{
+				return BadRequest(CreateProblem(
+					StatusCodes.Status400BadRequest,
+					"invalid_request",
+					"Dữ liệu lời mời không được để trống."));
+			}
+
+			var result = await invitationService.CreateTenantAdminAsync(
 				tenantId,
 				request,
 				cancellationToken);
 
-			if (result.IsSuccess)
+			if (result.IsSuccess && result.Value is not null)
 			{
-				var statusCode = result.Value!.Status == InvitationStatusEnum.Sent
+				var statusCode = result.Value.Status == InvitationStatusEnum.Sent
 					? StatusCodes.Status201Created
 					: StatusCodes.Status202Accepted;
 
@@ -46,43 +55,67 @@ namespace EzCondo.BackEndServer.Controllers
 
 			return result.Failure switch
 			{
-				CreateTenantAdminInvitationFailure.TenantNotFound =>
+				CreateAccountInvitationFailure.TenantNotFound =>//
 					NotFound(CreateProblem(
 						StatusCodes.Status404NotFound,
 						"tenant_not_found",
-						"Không tìm thấy tenant.")),
+						"Không tìm thấy chung cư.")),
+				
+				CreateAccountInvitationFailure.InvalidIdentity =>//
+					Unauthorized(CreateProblem(
+						StatusCodes.Status401Unauthorized,
+						"invalid_identity",
+						"Không xác định được tài khoản hiện tại.")),
+				
+				CreateAccountInvitationFailure.InvalidOperation =>//
+					BadRequest(CreateProblem(
+						StatusCodes.Status400BadRequest,
+						"invalid_invitation_request",
+						"Dữ liệu lời mời không hợp lệ.")),
 
-				CreateTenantAdminInvitationFailure.TenantUnavailable =>
+				CreateAccountInvitationFailure.TenantUnavailable =>//
 					Conflict(CreateProblem(
 						StatusCodes.Status409Conflict,
 						"tenant_unavailable",
-						"Tenant hiện không hoạt động hoặc thời gian dùng thử đã hết.")),
+						"Tenant hiện không hoạt động hoặc thời gian " +
+							"dùng thử đã hết.")),
 
 
-				CreateTenantAdminInvitationFailure.TenantAdminAlreadyExists =>
+				CreateAccountInvitationFailure.ActorNotAllowed =>//
+					Forbid(),
+
+				CreateAccountInvitationFailure.ConcurrencyConflict =>//
 					Conflict(CreateProblem(
 						StatusCodes.Status409Conflict,
-						"tenant_admin_already_exists",
-						"Tenant đã có Chủ chung cư đang hoạt động.")),
+						"account_conflict",
+						"Dữ liệu vừa được thay đổi bởi một yêu cầu khác.")),
 
-				CreateTenantAdminInvitationFailure.ActiveInvitationAlreadyExists =>
+				CreateAccountInvitationFailure.TargetUserAlreadyActive =>
+					Conflict(CreateProblem(
+					StatusCodes.Status409Conflict,
+					"tenant_admin_already_exists",
+					"Tenant đã có Chủ chung cư đang hoạt động.")),
+
+				CreateAccountInvitationFailure.ActiveInvitationAlreadyExists =>
 					Conflict(CreateProblem(
 						StatusCodes.Status409Conflict,
-						"active_invitation_already_exists",
-						"Tenant đã có lời mời Chủ chung cư đang hoạt động.")),
-
-				CreateTenantAdminInvitationFailure.EmailAlreadyAssignedToAnotherAccount =>
+						"tenant_admin_invitation_already_exists",
+						"Tenant đã có lời mời Chủ chung cư đang chờ xử lý.")),
+				
+				CreateAccountInvitationFailure.EmailAlreadyAssigned or
+				CreateAccountInvitationFailure.PhoneAlreadyAssigned or
+				CreateAccountInvitationFailure.CitizenIdAlreadyAssigned =>
 					Conflict(CreateProblem(
 						StatusCodes.Status409Conflict,
-						"email_already_assigned",
-						"Email đã được sử dụng bởi một tài khoản khác.")),
+						"account_conflict",
+						"Email, số điện thoại, CCCD hoặc lời mời đang bị trùng.")),
 
-				CreateTenantAdminInvitationFailure.TenantAdminRoleNotFound =>
+				CreateAccountInvitationFailure.TargetRoleNotFound =>//
 					Problem(
 						statusCode:
 							StatusCodes.Status500InternalServerError,
 						title:
-							"tenant_admin_role_not_found",
+							"target_role_not_found",
 						detail:
 							"Tenant chưa được cấu hình role TENANT_ADMIN."),
 

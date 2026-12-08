@@ -17,16 +17,22 @@ namespace EzCondo.BackEndServer.Data.Entities.SchemaIdentity
 		public string? CitizenId { get; set; } //cccd
 		public string? EmployeementContract { get; set; } //Hợp đồng lao động
 		public DateOnly? DateOfBirth { get; set; }
+		public int? HouseholdMemberCount { get; set; }
+		public StaffStatusEnum? StaffStatus { get; set; }
 		public string? BankName { get; set; }
 		public string? BankAccountNumber { get; set; }
+		public DateTimeOffset? FirstPasswordSetAt { get; set; }
 		public bool IsDeleted { get; set; }
+		public decimal? MonthlyBaseSalary { get; set; }
+		public int? StandardWorkingDays { get; set; }
+		public decimal? StandardDailySalary { get; set; }
 		public DateTimeOffset? DeletedAt { get; set; }
 		public DateTimeOffset CreatedAt { get; set; }
 		public DateTimeOffset? UpdatedAt { get; set; }
 
 		public Guid? TenantId { get; set; }
 		public Tenant? Tenant { get; set; }
-
+		
 		public ICollection<Rule> Rules { get; set; } = new List<Rule>();
 		public ICollection<Complaint> ComplaintResident { get; set; } = new List<Complaint>();
 		public ICollection<Complaint> ComplaintStaff { get; set; } = new List<Complaint>();
@@ -54,6 +60,6 @@ namespace EzCondo.BackEndServer.Data.Entities.SchemaIdentity
 		public ICollection<PayrollDisbursement> IssuedBy { get; set; } = new List<PayrollDisbursement>();
 		public ICollection<PayrollDisbursementItem> PayrollDisbursementItems { get; set; } = new List<PayrollDisbursementItem>();
 		public ICollection<SubscriptionPaymentAttempt> SubscriptionPaymentAttempts { get; set; } = new List<SubscriptionPaymentAttempt>();
-
+		public ICollection<Contract> ResidentContracts { get; set; } = new List<Contract>();
 	}
 }

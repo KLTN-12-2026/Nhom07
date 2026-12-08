@@ -58,7 +58,11 @@ public sealed class MobileResidentInvitationsController(ApplicationDbContext db,
         {
             try
             {
-                var target = await users.FindByEmailAsync(email);
+                var normalizedEmail = users.NormalizeEmail(email);
+                var matches = await db.Users.Where(user => !user.IsDeleted && user.NormalizedEmail == normalizedEmail)
+                    .Take(2).ToListAsync(ct);
+                if (matches.Count > 1) return EmailUnavailable();
+                var target = matches.SingleOrDefault();
                 if (target is null)
                 {
                     target = new User { Id = Guid.NewGuid(), UserName = email, Email = email, FullName = fullName,
@@ -111,11 +115,11 @@ public sealed class MobileResidentInvitationsController(ApplicationDbContext db,
 
         try
         {
-            // Resolve SMTP only after authorization so a missing SMTP setup cannot block other mobile APIs.
+            // Resolve the sender after authorization so missing email settings cannot block other mobile APIs.
             var sender = HttpContext.RequestServices.GetRequiredService<IInvitationEmailSender>();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             await sender.SendAsync(new InvitationEmailMessage(invitation.Email, recipientName, staff.Tenant!.LegalName,
-                staff.Tenant.Slug, InvitationRecipientType.Resident, token.Value, invitation.ExpiresAt, url), timeout.Token);
+                staff.Tenant.Slug, InvitationRecipientType.Resident, token.Value, invitation.ExpiresAt, AcceptanceUrl: url), timeout.Token);
             invitation.Status = InvitationStatusEnum.Sent;
             invitation.EmailSentAt = clock.GetUtcNow();
         }

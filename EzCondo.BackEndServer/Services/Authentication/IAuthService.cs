@@ -9,13 +9,17 @@ namespace EzCondo.BackEndServer.Services.Authentication
 			PlatformLoginRequest request,
 			CancellationToken cancellationToken = default);
 
-		Task<TenantLoginResult> LoginTenantAsync(
+		Task<TenantLoginDiscoveryResult> LoginTenantAsync(
 			TenantLoginRequest request,
-			CancellationToken cancellationToken = default,
-			Guid? mobileSessionId = null);
+			CancellationToken cancellationToken = default);
 
 		Task<LogoutResult> LogoutAllAsync(
 			Guid userId,
 			CancellationToken cancellationToken = default);
+
+		Task<TenantLoginResult> SelectTenantAsync(
+			SelectTenantLoginRequest request,
+			CancellationToken cancellationToken = default,
+			Guid? mobileSessionId = null);
 	}
 }

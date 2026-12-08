@@ -8,6 +8,7 @@ using EzCondo.BackEndServer.Data.Entities.SchemaTenant;
 using EzCondo.BackEndServer.Data.Enums;
 using EzCondo.BackEndServer.Infrastructure.Authentication;
 using EzCondo.BackEndServer.Services.Authentication;
+using EzCondo.BackEndServer.Services.Complaints;
 using EzCondo.Mobile.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -39,13 +40,16 @@ public sealed class MobileController(ApplicationDbContext db, UserManager<User> 
     public async Task<IActionResult> Login(Credentials request, CancellationToken ct)
     {
         var email = request.Email.Trim();
-        var user = await users.FindByEmailAsync(email);
-        var context = user is null ? null : await identity.Find(user.Id, ct);
+        var normalizedEmail = users.NormalizeEmail(email);
+        var candidateIds = await db.Users.Where(user => user.TenantId != null && !user.IsDeleted
+                && user.NormalizedEmail == normalizedEmail)
+            .Select(user => user.Id).Take(2).ToListAsync(ct);
+        var context = candidateIds.Count == 1 ? await identity.Find(candidateIds[0], ct) : null;
         if (context?.User.Tenant is not { } tenant)
             return InvalidCredentials();
 
         var sessionId = Guid.NewGuid();
-        var result = await auth.LoginTenantAsync(new TenantLoginRequest(tenant.Slug, email, request.Password), ct, sessionId);
+        var result = await auth.SelectTenantAsync(new SelectTenantLoginRequest(email, request.Password, tenant.Id), ct, sessionId);
         if (result.Value is not { } session || session.UserId != context.Value.User.Id)
             return InvalidCredentials();
 
@@ -103,7 +107,7 @@ public sealed class MobileController(ApplicationDbContext db, UserManager<User> 
     {
         var current = await Current(ct); if (current is null) return Unauthorized();
         var (user, account) = current.Value;
-        var open = await VisibleComplaints(user, account).CountAsync(x => x.ResolvedAt == null, ct);
+        var open = await VisibleComplaints(user, account).CountAsync(x => x.Status != ComplaintStatusEnum.Resolved && x.Status != ComplaintStatusEnum.Rejected, ct);
         var due = account.Role == "resident" ? await ResidentInvoices(user)
             .Where(x => x.Status != TenantInvoiceStatus.Paid).SumAsync(x => x.TotalAmount, ct) : 0;
         return Ok(new Overview(open, 0, due, 0));
@@ -137,7 +141,13 @@ public sealed class MobileController(ApplicationDbContext db, UserManager<User> 
 
     private static ComplaintDto ToDto(Complaint x) => new(x.Id.ToString(), "PA-" + x.Id.ToString("N")[..8],
         x.Title, x.Message, "Phản ánh", "", Status(x), "", x.CreatedAt.ToString("O"), x.Staff?.FullName, null, []);
-    private static string Status(Complaint x) => x.ResolvedAt != null ? "resolved" : x.ReceivedByStaff != null ? "in_progress" : "new";
+    private static string Status(Complaint x) => x.Status switch
+    {
+        ComplaintStatusEnum.Resolved => "resolved",
+        ComplaintStatusEnum.Rejected => "closed",
+        ComplaintStatusEnum.Acknowledged => "in_progress",
+        _ => x.ReceivedByStaff != null ? "in_progress" : "new"
+    };
 
     [HttpGet("complaints")]
     public async Task<IActionResult> Complaints(CancellationToken ct)
@@ -176,8 +186,12 @@ public sealed class MobileController(ApplicationDbContext db, UserManager<User> 
         if (input.Status != "resolved") return BadRequest(new { message = "Backend chỉ hỗ trợ đánh dấu đã xử lý." });
         var row = await VisibleComplaints(user, account).FirstOrDefaultAsync(x => x.Id == id, ct);
         if (row is null) return NotFound();
-        if (Status(row) != input.ExpectedStatus) return Conflict(new { message = "Phiếu đã thay đổi. Hãy tải lại." });
-        row.ResolvedAt ??= DateTimeOffset.UtcNow; await db.SaveChangesAsync(ct);
+        if (Status(row) != input.ExpectedStatus ||
+            !ComplaintStatusTransitionRules.IsAllowed(row.Status, ComplaintStatusEnum.Resolved)) return Conflict(new { message = "Phiếu đã thay đổi. Hãy tải lại." });
+        row.Status = ComplaintStatusEnum.Resolved;
+        row.ResolvedAt = timeProvider.GetUtcNow();
+        row.UpdatedAt = row.ResolvedAt.Value;
+        await db.SaveChangesAsync(ct);
         return NoContent();
     }
 

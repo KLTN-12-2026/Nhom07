@@ -2,6 +2,7 @@
 using EzCondo.BackEndServer.Data;
 using EzCondo.BackEndServer.Data.Entities.SchemaIdentity;
 using EzCondo.BackEndServer.Data.Entities.SchemaSecurity;
+using EzCondo.BackEndServer.Data.Entities.SchemaTenant;
 using EzCondo.BackEndServer.Data.Enums;
 using EzCondo.BackEndServer.Infrastructure.Invitations;
 using Microsoft.AspNetCore.Identity;
@@ -202,24 +203,84 @@ namespace EzCondo.BackEndServer.Services.Invitations
 					AcceptInvitationFailure.ActiveRoleAlreadyExists);
 			}
 
-			if(role.Code == DbInitializer.TenantAdminRoleCode)
+			if (role.Code is
+				DbInitializer.TenantAdminRoleCode or
+				DbInitializer.ManagerRoleCode)
 			{
-				var tenantAdminAlreadyExists =
+				var activeRoleExists =
 					await dbcontext.UserRoles
-					.AsNoTracking()
-					.AnyAsync(
-						x =>
-							x.Scope == RoleScopeEnum.Tenant &&
-							x.TenantId == invitation.TenantId &&
-							x.RoleId == role.Id &&
-							x.RevokedAt == null,
-						cancellationToken);
+						.AsNoTracking()
+						.AnyAsync(
+							x =>
+								x.Scope == RoleScopeEnum.Tenant &&
+								x.TenantId == invitation.TenantId &&
+								x.RevokedAt == null &&
+								x.Role.Scope == RoleScopeEnum.Tenant &&
+								x.Role.TenantId == invitation.TenantId &&
+								x.Role.Code == role.Code &&
+								!x.Role.IsDeleted &&
+								x.User.TenantId == invitation.TenantId &&
+								!x.User.IsDeleted &&
+								x.User.Status == UserStatusEnum.Active,
+							cancellationToken);
 
-				if (tenantAdminAlreadyExists)
+				if (activeRoleExists)
 				{
 					return AcceptInvitationResult.Failed(
 						AcceptInvitationFailure.ActiveRoleAlreadyExists);
 				}
+			}
+
+			Apartment? residentApartment = null;
+			Contract? residentContract = null;
+
+			if (role.Code == DbInitializer.ResidentRoleCode && !invitation.IsMobileResidentInvitation)
+			{
+				if(!invitation.ApartmentId.HasValue ||
+					!invitation.ContractId.HasValue)
+				{
+					return AcceptInvitationResult.Failed(
+						AcceptInvitationFailure.ResidentContractUnavailable);
+				}
+
+				residentApartment = await dbcontext.Apartments
+					.FromSqlInterpolated(
+						$"""
+							SELECT *
+							FROM tenant.apartments
+							WHERE id = {invitation.ApartmentId.Value}
+								AND tenant_id = {invitation.TenantId}
+								AND is_deleted = false
+							FOR UPDATE
+						""")
+					.SingleOrDefaultAsync(cancellationToken);
+
+				residentContract = await dbcontext.Contracts
+					.FromSqlInterpolated(
+						$"""
+							SELECT *
+							FROM tenant.contracts
+							WHERE id = {invitation.ContractId.Value}
+								AND tenant_id = {invitation.TenantId}
+								AND apartment_id = {invitation.ApartmentId.Value}
+								AND is_deleted = false
+							FOR UPDATE
+						""")
+					.SingleOrDefaultAsync(cancellationToken);
+
+
+				if(residentApartment is null ||
+					residentContract is null ||
+					residentContract.StartsAt > now ||
+					residentContract.EndsAt <= now ||
+					residentApartment.OccupancyStatus != ApartmentOccupancyStatusEnum.Occupied ||
+					residentApartment.ApartmentRenter.HasValue ||
+					residentContract.ResidentId.HasValue)
+				{
+					return AcceptInvitationResult.Failed(
+						AcceptInvitationFailure.ResidentContractUnavailable);
+				}
+						
 			}
 
 			var addPasswordResult =
@@ -234,9 +295,21 @@ namespace EzCondo.BackEndServer.Services.Invitations
 						x => x.Description));
 			}
 
+			if (residentContract is not null && residentApartment is not null)
+			{
+				residentContract.ResidentId = targetUser.Id;
+				residentApartment.ApartmentRenter = targetUser.Id;
+			}
+
 			targetUser.Status = UserStatusEnum.Active;
 			targetUser.EmailConfirmed = true;
 			targetUser.UpdatedAt = now;
+			targetUser.FirstPasswordSetAt ??= now;
+
+			if (role.Code == DbInitializer.StaffRoleCode)
+			{
+				targetUser.StaffStatus = StaffStatusEnum.Working;
+			}
 
 			var updateUserResult = await userManager.UpdateAsync(targetUser);
 

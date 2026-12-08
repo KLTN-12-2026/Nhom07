@@ -28,6 +28,10 @@ namespace EzCondo.BackEndServer.Data.Entities.SchemaTenant
 		public bool IsDeleted { get; set; }
 		public DateTimeOffset? DeletedAt { get; set; }
 
+		public Guid? ApartmentId { get; set; }
+		public Apartment? Apartment { get; set; }
+		public Guid? ContractId { get; set; }
+		public Contract? Contract { get; set; }
 		public Tenant Tenant { get; set; } = null!;
 		public Role Role { get; set; } = null!;
 		public User User { get; set; } = null!;
