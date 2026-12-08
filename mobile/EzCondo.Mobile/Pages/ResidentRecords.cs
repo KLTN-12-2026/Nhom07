@@ -109,22 +109,6 @@ public sealed class ParcelsPage() : DataPage("Bưu kiện")
     }
 }
 
-public sealed class ShiftsPage() : DataPage("Bảng công")
-{
-    protected override async Task Load()
-    {
-        var shifts = await App.Api.Get<List<WorkRecordDto>>("work-records");
-        Body.Clear();
-        Body.Add(Ui.Section("Bảng công theo tháng"));
-        if (shifts.Count == 0) Empty("Chưa có bảng công của bạn.");
-        foreach (var s in shifts)
-            Body.Add(Ui.Card(Ui.Text("Tháng " + s.Month, 20, Ui.Teal, true),
-                Ui.Text($"Ngày công tiêu chuẩn: {s.StandardDays}"),
-                Ui.Text($"Nghỉ có lương: {s.PaidLeaveDays} · Không lương: {s.UnpaidLeaveDays}"),
-                Ui.Text($"Giờ làm thêm: {s.OvertimeHours}"), Ui.Text(s.Note ?? "Không có ghi chú", 14, Ui.Muted)));
-    }
-}
-
 public sealed class ProfilePage() : DataPage("Cá nhân")
 {
     protected override async Task Load()

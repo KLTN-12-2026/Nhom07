@@ -10,7 +10,8 @@ public record ResidentInvitationDto(Guid Id, DateTimeOffset ExpiresAt);
 public record ServerInfo(string Backend, string Database);
 public record ServiceCatalogDto(string Id, string Code, string Name, decimal Price);
 public record WorkRecordDto(string Month, decimal StandardDays, decimal PaidLeaveDays, decimal UnpaidLeaveDays,
-    decimal OvertimeHours, string? Note);
+    decimal OvertimeHours, string? Note, Guid Id = default);
+public record WorkDayDto(DateOnly Date, decimal WorkedDays, decimal PaidLeaveDays, decimal UnpaidLeaveDays);
 public record PayrollDto(string Title, DateTimeOffset? PublishedAt, decimal BaseSalary, decimal Allowance,
     decimal Deduction, decimal NetAmount);
 public record SessionResponse(string Token, Account Account);

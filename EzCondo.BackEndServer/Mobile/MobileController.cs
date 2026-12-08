@@ -208,11 +208,37 @@ public sealed class MobileController(ApplicationDbContext db, UserManager<User> 
     {
         var current = await Current(ct); if (current is null) return Unauthorized();
         var (user, account) = current.Value; if (account.Role != "staff") return Forbid(MobileApiRegistration.Scheme);
-        var rows = await db.StaffTimeSheets.AsNoTracking().Where(x => x.TenantId == user.TenantId && x.StaffId == user.Id && !x.IsDeleted)
+        var rows = await StaffWorkRecords(user)
             .OrderByDescending(x => x.PayrollPeriod).ToListAsync(ct);
         return Ok(rows.Select(x => new WorkRecordDto(x.PayrollPeriod.ToString("yyyy-MM"), x.StandardWorkingDay,
-            x.PaidLeaveDay, x.UnpaidLeaveDay, x.OvertimeHourNormal + x.OvertimeHourWeekend + x.OvertimeHourHoliday, x.Note)));
+            x.PaidLeaveDay, x.UnpaidLeaveDay, x.OvertimeHourNormal + x.OvertimeHourWeekend + x.OvertimeHourHoliday, x.Note, x.Id)));
     }
+
+    [HttpGet("work-records/{id:guid}/days")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> WorkDays(Guid id, CancellationToken ct)
+    {
+        var current = await Current(ct);
+        if (current is null) return Unauthorized();
+        var (user, account) = current.Value;
+        if (account.Role != "staff") return Forbid(MobileApiRegistration.Scheme);
+
+        var period = await StaffWorkRecords(user).Where(x => x.Id == id)
+            .Select(x => (DateTimeOffset?)x.PayrollPeriod).SingleOrDefaultAsync(ct);
+        if (period is null) return NotFound();
+
+        var firstDay = new DateOnly(period.Value.Year, period.Value.Month, 1);
+        var lastDay = firstDay.AddDays(DateTime.DaysInMonth(firstDay.Year, firstDay.Month) - 1);
+        var days = await db.Set<StaffWorkDay>().AsNoTracking()
+            .Where(x => x.StaffTimeSheetId == id && x.WorkDate >= firstDay && x.WorkDate <= lastDay)
+            .OrderBy(x => x.WorkDate)
+            .Select(x => new WorkDayDto(x.WorkDate, x.WorkedDays, x.PaidLeaveDays, x.UnpaidLeaveDays))
+            .ToListAsync(ct);
+        return Ok(days);
+    }
+
+    private IQueryable<StaffTimeSheet> StaffWorkRecords(User user) => db.StaffTimeSheets.AsNoTracking()
+        .Where(x => x.TenantId == user.TenantId && x.StaffId == user.Id && !x.IsDeleted);
 
     [HttpGet("payrolls")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

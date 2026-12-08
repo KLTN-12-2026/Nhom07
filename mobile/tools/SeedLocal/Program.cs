@@ -212,7 +212,7 @@ db.Complaints.Add(new Complaint
     Title = "Kiểm tra vòi nước căn hộ",
     Message = "Vòi nước bếp chảy yếu, nhờ kỹ thuật kiểm tra."
 });
-db.StaffTimeSheets.Add(new StaffTimeSheet
+var timeSheet = new StaffTimeSheet
 {
     Id = Guid.NewGuid(),
     TenantId = tenant.Id,
@@ -223,7 +223,14 @@ db.StaffTimeSheets.Add(new StaffTimeSheet
     PaidLeaveDay = 1,
     OvertimeHourNormal = 2,
     Note = "Dữ liệu kiểm thử local"
-});
+};
+db.StaffTimeSheets.Add(timeSheet);
+var firstWorkDate = new DateOnly(period.Year, period.Month, 1);
+db.Set<StaffWorkDay>().AddRange(
+    new StaffWorkDay { StaffTimeSheetId = timeSheet.Id, WorkDate = firstWorkDate, WorkedDays = 1 },
+    new StaffWorkDay { StaffTimeSheetId = timeSheet.Id, WorkDate = firstWorkDate.AddDays(1), WorkedDays = 0.5m, PaidLeaveDays = 0.5m },
+    new StaffWorkDay { StaffTimeSheetId = timeSheet.Id, WorkDate = firstWorkDate.AddDays(2), PaidLeaveDays = 0.5m },
+    new StaffWorkDay { StaffTimeSheetId = timeSheet.Id, WorkDate = firstWorkDate.AddDays(3) });
 await db.SaveChangesAsync();
 // Write credentials before committing so interrupted setup can roll back the accounts.
 await File.WriteAllTextAsync(credentialFile, JsonSerializer.Serialize(new { resident = resident.Email, staff = staff.Email, password }, new JsonSerializerOptions { WriteIndented = true }));

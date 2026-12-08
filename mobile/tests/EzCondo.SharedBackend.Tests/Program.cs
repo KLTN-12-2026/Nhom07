@@ -16,6 +16,7 @@ using EzCondo.BackEndServer.Infrastructure.Invitations.Options;
 using EzCondo.BackEndServer.Mobile;
 using EzCondo.BackEndServer.Services.Authentication;
 using EzCondo.BackEndServer.Services.Invitations;
+using EzCondo.Mobile.Contracts;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -102,6 +103,8 @@ using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 var tenant = Guid.NewGuid(); var otherTenant = Guid.NewGuid();
 var resident = Guid.NewGuid(); var neighbor = Guid.NewGuid(); var staff = Guid.NewGuid();
 var ownInvoice = Guid.NewGuid(); var foreignInvoice = Guid.NewGuid();
+var ownTimeSheet = Guid.NewGuid(); var oldTimeSheet = Guid.NewGuid();
+var otherTimeSheet = Guid.NewGuid(); var foreignTimeSheet = Guid.NewGuid();
 Guid complaintId;
 var unassignedComplaintId = Guid.NewGuid();
 string platformToken;
@@ -156,6 +159,16 @@ using (var scope = app.Services.CreateScope())
     complaintId = own.Id;
     var foreignResident = new User { Id = Guid.NewGuid(), UserName = "other@test.local", Email = "other@test.local", FullName = "Other tenant resident", TenantId = otherTenant, Status = UserStatusEnum.Active };
     Check((await users.CreateAsync(foreignResident, password)).Succeeded, "foreign tenant fixture user created");
+    var workMonth = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+    db.StaffTimeSheets.AddRange(
+        new StaffTimeSheet { Id = ownTimeSheet, TenantId = tenant, StaffId = staff, CreatedByManager = staff, PayrollPeriod = workMonth },
+        new StaffTimeSheet { Id = oldTimeSheet, TenantId = tenant, StaffId = staff, CreatedByManager = staff, PayrollPeriod = workMonth.AddMonths(-1) },
+        new StaffTimeSheet { Id = otherTimeSheet, TenantId = tenant, StaffId = neighbor, CreatedByManager = staff, PayrollPeriod = workMonth },
+        new StaffTimeSheet { Id = foreignTimeSheet, TenantId = otherTenant, StaffId = foreignResident.Id, CreatedByManager = foreignResident.Id, PayrollPeriod = workMonth });
+    db.Set<StaffWorkDay>().AddRange(
+        new StaffWorkDay { StaffTimeSheetId = ownTimeSheet, WorkDate = new DateOnly(2026, 11, 4), UnpaidLeaveDays = 1 },
+        new StaffWorkDay { StaffTimeSheetId = ownTimeSheet, WorkDate = new DateOnly(2026, 11, 2), WorkedDays = 0.5m, PaidLeaveDays = 0.5m },
+        new StaffWorkDay { StaffTimeSheetId = ownTimeSheet, WorkDate = new DateOnly(2026, 11, 3) });
     db.Complaints.AddRange(own,
         new Complaint { Id = unassignedComplaintId, TenantId = tenant, CreatedByResident = neighbor, Title = "Neighbor complaint", Message = "Private" },
         new Complaint { Id = Guid.NewGuid(), TenantId = otherTenant, CreatedByResident = foreignResident.Id, Title = "Other tenant", Message = "Private" });
@@ -217,6 +230,8 @@ try
     Check((await client.GetStringAsync("/api/mobile/contracts")).Contains("LEGACY-CONTRACT"),
         "resident can still list a contract that predates file upload");
     Check((await client.GetAsync("/api/mobile/payrolls")).StatusCode == HttpStatusCode.Forbidden, "resident cannot read payroll");
+    Check((await client.GetAsync($"/api/mobile/work-records/{ownTimeSheet}/days")).StatusCode == HttpStatusCode.Forbidden,
+        "resident cannot read daily attendance");
     Check((await client.PostAsJsonAsync("/api/mobile/resident-invitations", new { fullName = "Resident", email = "invite@test.local" })).StatusCode
         == HttpStatusCode.Forbidden, "resident cannot send invitations");
     var complaints = await client.GetStringAsync("/api/mobile/complaints");
@@ -230,6 +245,22 @@ try
     json = await staffSession.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", json.GetProperty("token").GetString());
     Check(json.GetProperty("account").GetProperty("canInviteResidents").GetBoolean(), "staff with the tenant permission sees the invite feature");
+    var workRecords = (await client.GetFromJsonAsync<List<WorkRecordDto>>("/api/mobile/work-records"))!;
+    Check(workRecords.Select(record => record.Id).SequenceEqual(new[] { ownTimeSheet, oldTimeSheet }),
+        "staff work summaries identify only their own months");
+    var workDays = (await client.GetFromJsonAsync<List<WorkDayDto>>($"/api/mobile/work-records/{ownTimeSheet}/days"))!;
+    Check(workDays.SequenceEqual(new[]
+    {
+        new WorkDayDto(new DateOnly(2026, 11, 2), 0.5m, 0.5m, 0m),
+        new WorkDayDto(new DateOnly(2026, 11, 3), 0m, 0m, 0m),
+        new WorkDayDto(new DateOnly(2026, 11, 4), 0m, 0m, 1m),
+    }), "daily attendance preserves split days, days off and date order");
+    Check((await client.GetFromJsonAsync<List<WorkDayDto>>($"/api/mobile/work-records/{oldTimeSheet}/days"))!.Count == 0,
+        "an older monthly record without daily data returns an empty list");
+    Check((await client.GetAsync($"/api/mobile/work-records/{otherTimeSheet}/days")).StatusCode == HttpStatusCode.NotFound,
+        "staff cannot read another person's attendance in the same tenant");
+    Check((await client.GetAsync($"/api/mobile/work-records/{foreignTimeSheet}/days")).StatusCode == HttpStatusCode.NotFound,
+        "staff cannot read daily attendance in another tenant");
     if (postgres is not null)
     {
         const string inviteUrl = "/api/mobile/resident-invitations";

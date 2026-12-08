@@ -9,6 +9,7 @@ public sealed class MainTabs : TabbedPage
         UnselectedTabColor = Ui.Muted;
         Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific.TabbedPage.SetToolbarPlacement(
             this, Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific.ToolbarPlacement.Bottom);
+        Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific.TabbedPage.SetIsSmoothScrollEnabled(this, false);
         Add(new HomePage(), "Trang chủ", "\ue88a");
         if (App.Api.IsResident) Add(new InvoicesPage(), "Hóa đơn", "\uef6e");
         Add(new ComplaintsPage(), App.Api.IsResident ? "Phản ánh" : "Công việc", "\uf083");

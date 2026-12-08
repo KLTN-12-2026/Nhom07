@@ -3563,6 +3563,39 @@ namespace EzCondo.BackEndServer.Migrations
                         });
                 });
 
+            modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.StaffWorkDay", b =>
+                {
+                    b.Property<Guid>("StaffTimeSheetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("staff_time_sheet_id");
+
+                    b.Property<DateOnly>("WorkDate")
+                        .HasColumnType("date")
+                        .HasColumnName("work_date");
+
+                    b.Property<decimal>("PaidLeaveDays")
+                        .HasPrecision(3, 2)
+                        .HasColumnType("numeric(3,2)")
+                        .HasColumnName("paid_leave_days");
+
+                    b.Property<decimal>("UnpaidLeaveDays")
+                        .HasPrecision(3, 2)
+                        .HasColumnType("numeric(3,2)")
+                        .HasColumnName("unpaid_leave_days");
+
+                    b.Property<decimal>("WorkedDays")
+                        .HasPrecision(3, 2)
+                        .HasColumnType("numeric(3,2)")
+                        .HasColumnName("worked_days");
+
+                    b.HasKey("StaffTimeSheetId", "WorkDate");
+
+                    b.ToTable("staff_work_days", "tenant", t =>
+                        t.HasCheckConstraint("ck_staff_work_days_fractions",
+                            "worked_days >= 0 AND paid_leave_days >= 0 AND unpaid_leave_days >= 0 " +
+                            "AND worked_days + paid_leave_days + unpaid_leave_days <= 1"));
+                });
+
             modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.TenantManagementReport", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4880,6 +4913,15 @@ namespace EzCondo.BackEndServer.Migrations
                     b.Navigation("Staff");
 
                     b.Navigation("Tenant");
+                });
+
+            modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.StaffWorkDay", b =>
+                {
+                    b.HasOne("EzCondo.BackEndServer.Data.Entities.SchemaTenant.StaffTimeSheet", null)
+                        .WithMany()
+                        .HasForeignKey("StaffTimeSheetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("EzCondo.BackEndServer.Data.Entities.SchemaTenant.TenantManagementReport", b =>
